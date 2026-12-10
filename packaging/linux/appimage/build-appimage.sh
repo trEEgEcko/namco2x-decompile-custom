@@ -46,4 +46,34 @@ RUN
         || { cat "$TMP/$app.log"; exit 1; }
     echo "$OUT/$app-x86_64.AppImage"
 done < "$STAGE/.games"
+
+# the game launcher: GameLauncher-x86_64.AppImage, put beside the games' AppImages (it finds and starts them; the ROM folder and the
+# settings are the games' own: ~/.local/share/namco-2x-systems/, or namco-2x-systems-data beside the AppImages)
+if [ -x "$LIB/namco-2x-launcher" ]; then
+    AD="$TMP/GameLauncher.AppDir"
+    mkdir -p "$AD/usr/lib/namco-2x-systems" "$AD/usr/lib/bundled" "$AD/usr/share/doc/namco-2x-systems"
+    cp "$LIB/namco-2x-launcher" "$AD/usr/lib/namco-2x-systems/"
+    cp -r "$LIB/logos" "$LIB/fonts" "$AD/usr/lib/namco-2x-systems/"
+    cp "$STAGE/.games" "$AD/usr/lib/namco-2x-systems/games.list"     # every game staged: the launcher knows their AppImages' names
+    cp -L "$SDL" "$AD/usr/lib/bundled/libSDL2-2.0.so.0"
+    cp -r "$STAGE/usr/share/doc/namco-2x-systems/"* "$AD/usr/share/doc/namco-2x-systems/"
+    cp "$STAGE/usr/share/applications/namco-2x-launcher.desktop" "$AD/namco-2x-launcher.desktop"
+    cp "$STAGE/usr/share/icons/hicolor/256x256/apps/namco-2x-launcher.png" "$AD/namco-2x-launcher.png"; cp "$AD/namco-2x-launcher.png" "$AD/.DirIcon"
+    cat > "$AD/AppRun" <<'RUN'
+#!/bin/sh
+# The game launcher: starts the games' AppImages found beside this one (or in ~/Applications, ~/Downloads, the folder chosen in Settings)
+HERE=$(dirname "$(readlink -f "$0")")
+export NAMCO2X_LIB="$HERE/usr/lib/namco-2x-systems"
+LDC=$(command -v ldconfig || echo /sbin/ldconfig)
+if ! "$LDC" -p 2>/dev/null | grep -q 'libSDL2-2.0.so.0'; then
+    export LD_LIBRARY_PATH="$HERE/usr/lib/bundled${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+exec "$HERE/usr/lib/namco-2x-systems/namco-2x-launcher" "$@"
+RUN
+    chmod 755 "$AD/AppRun"
+    sed -i "s|^Exec=.*|Exec=AppRun|" "$AD/namco-2x-launcher.desktop"
+    ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream ${APPIMAGE_RUNTIME:+--runtime-file "$APPIMAGE_RUNTIME"} "$AD" "$OUT/GameLauncher-x86_64.AppImage" >"$TMP/GameLauncher.log" 2>&1 \
+        || { cat "$TMP/GameLauncher.log"; exit 1; }
+    echo "$OUT/GameLauncher-x86_64.AppImage"
+fi
 rm -rf "$TMP"

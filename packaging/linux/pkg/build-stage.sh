@@ -10,6 +10,7 @@
 #   HEAVY_JOBS=n   for the System 21 / 22 games whose single translated file needs 2.5-4.5 GB of gcc (default 1)
 #   CLEAN=1        delete each game's build-linux/ once its binary is staged (default 1: ~0.2-1.1 GB each; CLEAN=0 keeps them)
 #   FRESH=1        start from an empty STAGE also when GAMEs are named
+#   LAUNCHER=0     leave out the game launcher (default 1: built from launcher/ and staged as /usr/bin/namco-2x-launcher)
 # A game that fails to build is reported at the end and left out; the others are staged. With GAMEs named, the games staged before stay
 # (one game at a time, run after run, adds up to the whole set: the .deb and the AppImages are made from everything staged so far).
 set -u
@@ -67,7 +68,8 @@ while IFS='|' read -r keys folder target bin app icon data title zips extra styl
     echo "$title: $(du -h "$LIBD/$bin" | cut -f1), needs ${need:-?}"
     [ "$folder" = aking ] && install -m644 "$G/aking_subtitles.txt" "$LIBD/"      # read from beside the binary (s23/src/s23_subs.c)
     [ -d "$B/fonts" ] && install -d "$LIBD/fonts" && install -m644 "$B"/fonts/* "$LIBD/fonts/"   # the menu's font, beside the binary (s23/src/eng/eng_ui.c)
-    { grep -v "^$keys|" "$STAGED" || true; }   # (by its keys: Winning Run's three sets share a folder) > "$STAGED.new"; mv "$STAGED.new" "$STAGED"      # a game staged before: its new line
+    # a game staged before: its new line (by its keys: Winning Run's three sets share a folder)
+    { grep -v "^$keys|" "$STAGED" || true; } > "$STAGED.new"; mv "$STAGED.new" "$STAGED"
     printf '%s\n' "$keys|$folder|$target|$bin|$app|$icon|$data|$title|$zips|$extra|$style|$desc" >> "$STAGED"
     # the command (/usr/bin/ICON), the menu entry and its icon
     printf '#!/bin/sh\nexec /usr/lib/namco-2x-systems/namco-2x-launch %s "$@"\n' "${keys%%,*}" > "$STAGE/usr/bin/$icon"; chmod 755 "$STAGE/usr/bin/$icon"
@@ -86,6 +88,37 @@ DESK
 done < "$LIST"
 
 install -m755 "$PKG/namco-2x-launch" "$LIBD/"
+
+# the game launcher (launcher/): every installed game on one screen, started through namco-2x-launch (the AppImage of the launcher finds
+# the games' AppImages beside it instead). Its logos and font go beside it.
+if [ "${LAUNCHER:-1}" = 1 ] && [ -f "$SRC/launcher/CMakeLists.txt" ]; then
+    printf '\n=== Game launcher ===\n'
+    LB="$SRC/launcher/build-linux"
+    if cmake -S "$SRC/launcher" -B "$LB" "${GEN[@]}" -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release -DPORTABLE=ON >"$LB.log" 2>&1 \
+       && cmake --build "$LB" --target launcher -j"$JOBS" >>"$LB.log" 2>&1 && [ -x "$LB/launcher" ]; then
+        install -m755 -s "$LB/launcher" "$LIBD/namco-2x-launcher"
+        install -d "$LIBD/logos" "$LIBD/fonts"
+        install -m644 "$SRC/launcher/logos/"*.png "$LIBD/logos/"
+        install -m644 "$SRC/third_party/fonts/"* "$LIBD/fonts/"
+        printf '#!/bin/sh\nexec /usr/lib/namco-2x-systems/namco-2x-launcher "$@"\n' > "$STAGE/usr/bin/namco-2x-launcher"
+        chmod 755 "$STAGE/usr/bin/namco-2x-launcher"
+        cat > "$STAGE/usr/share/applications/namco-2x-launcher.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Namco 2x Games Launcher
+Comment=Every installed Namco System 21 / 22 / 23 game on one screen
+Exec=namco-2x-launcher
+Icon=namco-2x-launcher
+Terminal=false
+Categories=Game;ArcadeGame;
+DESK
+        install -m644 "$PKG/icons/namco-2x-launcher.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/namco-2x-launcher.png"
+        echo "Game launcher: $(du -h "$LIBD/namco-2x-launcher" | cut -f1)"
+        [ "$CLEAN" = 1 ] && rm -rf "$LB" "$LB.log"
+    else
+        echo "*** Game launcher FAILED -- the last lines of $LB.log:"; tail -15 "$LB.log"; failed="$failed launcher"
+    fi
+fi
 { grep '^#' "$LIST"; cat "$STAGED"; } > "$LIBD/games.list"; chmod 644 "$LIBD/games.list"   # the games installed only
 install -m644 "$SRC/LICENSE" "$DOCD/LICENSE"
 [ -d "$SRC/tc2/packaging/hotr" ] && { mkdir -p "$DOCD/hotr"; install -m644 "$SRC/tc2/packaging/hotr/"* "$DOCD/hotr/"; }   # Hook of the Reaper (recoil)

@@ -22,6 +22,10 @@ STEAM DECK: download the AppImage of each game, put the ROM zips next to it (or 
 right-click the AppImage > Add to Steam (or Steam > Add a Non-Steam Game) and start it from Game Mode. The AppImages use the Deck's
 own SDL2, so Steam Input works; the menu opens with R3 or Esc.
 
+THE GAME LAUNCHER: every game on one screen. The .deb installs it as "Namco 2x Games Launcher" (command: namco-2x-launcher); for
+the AppImages, put GameLauncher-x86_64.AppImage in the same folder as the game AppImages and start that one (on the Deck, add only
+the launcher to Steam). Choose your ROM folder in it with F2: each game copies its zips from there on its first start.
+
 APPIMAGES: zips placed next to the .AppImage file (or in a roms/ folder beside
 it) are found too. PORTABLE MODE: make a folder named namco-2x-systems-data next
 to the AppImages (an older namco22-data folder works too), and each game keeps

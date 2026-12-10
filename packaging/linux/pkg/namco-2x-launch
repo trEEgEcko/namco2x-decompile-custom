@@ -12,6 +12,7 @@
 #
 # Each game plays from its own folder under ~/.local/share/namco-2x-systems/<game>/ (roms/, the unpacked chips, settings, scores).
 # The ROM zips (MAME sets) go in that roms/ folder; ~/Downloads and ~ are checked on the first start.
+# The game launcher (namco-2x-launcher) starts the games through this script, with NAMCO2X_ROMS = its ROM folder (searched first).
 # AppImage: zips next to the .AppImage (or in a roms/ folder beside it) are found too, and PORTABLE MODE -- a folder named
 # namco-2x-systems-data next to the .AppImage, or the AppImage standard's <name>.AppImage.home -- keeps everything there instead.
 LIB=${NAMCO2X_LIB:-${NAMCO22_LIB:-/usr/lib/namco-2x-systems}}      # an AppImage points this at its own copy
@@ -66,7 +67,8 @@ case "$data" in "${XDG_DATA_HOME:-$HOME/.local/share}"/*) ;; *) hidden="" ;; esa
 # copy a zip into roms/ from where players leave them; 0 = it is there
 fetch() {
     [ -f "roms/$1" ] && return 0
-    for s in ${appdir:+"$appdir/$1" "$appdir/roms/$1"} "$HOME/Downloads/$1" "$HOME/$1"; do
+    # (NAMCO2X_ROMS: the ROM folder chosen in the game launcher)
+    for s in ${NAMCO2X_ROMS:+"$NAMCO2X_ROMS/$1" "$NAMCO2X_ROMS/roms/$1"} ${appdir:+"$appdir/$1" "$appdir/roms/$1"} "$HOME/Downloads/$1" "$HOME/$1"; do
         if [ -f "$s" ]; then cp "$s" roms/ && return 0; fi
     done
     return 1

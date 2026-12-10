@@ -5,7 +5,8 @@
 | File | For |
 |---|---|
 | `<Game>-x86_64.AppImage` (one per game: `PanicPark-x86_64.AppImage`, `MotocrossGo-x86_64.AppImage` ...) | **the Steam Deck** and any 64-bit Linux, nothing to install |
-| `namco-2x-systems_VERSION_amd64.deb` (every game) | Ubuntu 22.04+, Linux Mint 21+, LMDE 6, Debian 12+ |
+| `GameLauncher-x86_64.AppImage` | the game launcher (every game on one screen): put it **beside the games' AppImages** |
+| `namco-2x-systems_VERSION_amd64.deb` (every game and the game launcher) | Ubuntu 22.04+, Linux Mint 21+, LMDE 6, Debian 12+ |
 | `SHA256SUMS` | the checksums of the files above |
 
 No game data goes into any of them: the ROM zips are read at build time only (the sound, DSP and sub-CPU programs are translated from
@@ -77,13 +78,27 @@ gh release upload v0.11.0f2 ~/n2x-linux-src/release/linux-0.11.0f2/* --repo Pant
 
 The AppImage names carry no version, so players update by overwriting the file and their Steam shortcuts keep working.
 
+## The game launcher on Linux
+
+The launcher of the Windows version (`launcher/`) is built and packaged too (`LAUNCHER=0` leaves it out):
+
+- **.deb**: `namco-2x-launcher` (command and menu entry *Namco 2x Games Launcher*). It shows the installed games and starts them
+  through `namco-2x-launch`, so they use the same data folders as their own menu entries.
+- **AppImage / Steam Deck**: `GameLauncher-x86_64.AppImage`. It looks for the games' AppImages beside itself, then in the folder set in
+  *Settings > Games folder*, `~/Applications` and `~/Downloads` (or pick one by hand with F3). On the Deck: put it in the same folder as
+  the game AppImages and add only the launcher to Steam (*Add a Non-Steam Game*); it works in Game Mode with the controller.
+
+Either way the ROM folder chosen in the launcher (F2) is handed to the games (`NAMCO2X_ROMS`): a game copies its zips from there into
+its own `roms/` folder on the first start. The launcher's settings (`launcher.cfg`) and `launcher.log` are kept in
+`~/.local/share/namco-2x-systems/` -- or in `namco-2x-systems-data/` beside the AppImages (portable mode), as the games do.
+
 ## The pieces
 
 - `games.list` -- the games: their folders, CMake targets, names, ROM zips and how they are started. **A new game is one line here**
   (and its 256 x 256 icon in `pkg/icons/`); every script and the installed launcher read it.
 - `pkg/build-stage.sh` -- builds the games and lays out the installed files (binaries, launcher, commands, menu entries, icons, README).
 - `pkg/build-deb.sh` -- the `.deb` from that layout.
-- `appimage/build-appimage.sh` -- one AppImage per game from that layout.
-- `pkg/namco-2x-launch` -- the launcher both use: finds or asks for the ROM zips, picks the game's data folder (portable mode
+- `appimage/build-appimage.sh` -- one AppImage per game from that layout, and the game launcher's.
+- `pkg/namco-2x-launch` -- the start script both use (the game launcher too): finds or asks for the ROM zips, picks the game's data folder (portable mode
   included) and starts the game.
-- `pkg/icons/` -- the menu icons: a frame of each game's own title screen.
+- `pkg/icons/` -- the menu icons: a frame of each game's own title screen (`namco-2x-launcher.png`: the launcher's, from `launcher/res/launcher.ico`).

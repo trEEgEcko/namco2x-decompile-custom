@@ -103,10 +103,23 @@ static void sticky_windows(s23_render_list *l)
             for (int j = 0; j < nlast; j++) { if (win_same(e, &last[j])) other = 1; if (last[j].sx == m->sx && last[j].sy == m->sy && last[j].ox == m->ox && last[j].oy == m->oy) own = 1; }
             use = other && own;
         }
-        if (use) { e->vp_size_x = m->sx; e->vp_size_y = m->sy; e->vp_offset_x = m->ox; e->vp_offset_y = m->oy; e->vp_ext_y = m->ey; e->vp_fov = m->fov; e->vp_prio = m->prio; }
+        if (use) {
+            /* the window its own stretch sets after it: that window as it is NOW. 500 GP's start lights: while their window goes away -- slides
+             * up off the screen (Paul Ricard) or closes to a line (Suzuka, Jerez) -- the frame (model 15861) comes before the window is set and
+             * the lights (15860) after it; on the arcade (and MAME) the frame goes with the window, the remembered one left it standing */
+            const s23_render_entry *w = NULL;
+            for (int j = k + 1; j < l->count && l->e[j].seg == e->seg && !w; j++) { const s23_render_entry *n = &l->e[j];
+                if (n->type == S23_RE_MODEL && !win_is_full(n) && !(n->vp_size_x == e->vp_size_x && n->vp_size_y == e->vp_size_y
+                    && n->vp_offset_x == e->vp_offset_x && n->vp_offset_y == e->vp_offset_y)) w = n; }
+            if (w) { e->vp_size_x = w->vp_size_x; e->vp_size_y = w->vp_size_y; e->vp_offset_x = w->vp_offset_x; e->vp_offset_y = w->vp_offset_y;
+                     e->vp_ext_y = w->vp_ext_y; e->vp_fov = w->vp_fov; e->vp_prio = w->vp_prio; }
+            else { e->vp_size_x = m->sx; e->vp_size_y = m->sy; e->vp_offset_x = m->ox; e->vp_offset_y = m->oy; e->vp_ext_y = m->ey; e->vp_fov = m->fov; e->vp_prio = m->prio; }
+        }
         if (!win_is_full(e)) {
             if (m->list == nlist) continue;               /* (a second instance in this list) */
-            const uint32_t run = m->list == nlist - 1 && win_same(e, m) ? m->run + 1 : 1;
+            /* the run goes on while it is drawn through a window list after list: one that moves or closes (the start lights going away) is
+             * still its window */
+            const uint32_t run = m->list == nlist - 1 ? m->run + 1 : 1;
             *m = (win_mem){ e->vp_size_x, e->vp_size_y, e->vp_offset_x, e->vp_offset_y, e->vp_ext_y, e->vp_fov, e->vp_prio, nlist, run };
             int j = 0; while (j < ncur && !win_same(e, &cur[j])) j++;
             if (j == ncur && ncur < 16) cur[ncur++] = *m;

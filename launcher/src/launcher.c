@@ -108,6 +108,7 @@ typedef struct {
     bool zips_ok;                     /* every zip found (the game unpacks them into extracted/ beside it) */
     char ex[1200];                    /* an extracted/ already filled (the source tree: the game folder's, beside its build/); "" = none */
     char missing[200];                /* the zips not found */
+    int pk;                           /* Linux packages: 0 = a program as built, 1 = namco-2x-launch KEY (.deb), 2 = the game's AppImage */
     GLuint tex; int tw, th;           /* the logo (0 = none) */
 } gstate_t;
 static gstate_t S[NGAMES];
@@ -120,6 +121,82 @@ static bool found_at(gstate_t *s, const char *p, const char *dir)
     if (pf_size(p) <= 0) return false;
     snprintf(s->exe, sizeof s->exe, "%s", p); snprintf(s->dir, sizeof s->dir, "%s", dir); return true;
 }
+/* ================= THE LINUX PACKAGES (.deb and AppImage) =================
+ * In the packages the games are not programs beside the launcher: the .deb installs them in /usr/lib/namco-2x-systems/ with the script
+ * namco-2x-launch, which finds the ROM zips, unpacks them into the game's own folder (~/.local/share/namco-2x-systems/<game>/) and
+ * starts the game; the AppImages are one file per game (PanicPark-x86_64.AppImage ...) that run the same script inside. So, packaged
+ * (games.list beside the launcher, or NAMCO2X_LIB, set by the launcher's own AppImage), a game is started through that script -- with
+ * the launcher's ROM folder handed over as NAMCO2X_ROMS -- or as its AppImage, looked for beside the launcher's AppImage, in the games
+ * folder of Settings, in ~/Applications and in ~/Downloads. Its settings and log go to ~/.local/share/namco-2x-systems/ (or the
+ * portable folder namco-2x-systems-data beside the AppImage), the program's folder being read-only. */
+static char pk_lib[1100];                             /* the folder with games.list ("" = not packaged: the source tree, Windows) */
+static char pk_root[1100];                            /* the games' data folders: ~/.local/share/namco-2x-systems (or the portable one) */
+static struct { char key[40], bin[64], app[64], data[64]; bool have; } PK[NGAMES];
+static bool packaged(void) { return pk_lib[0] != 0; }
+static void pk_init(void)
+{
+#ifndef _WIN32
+    const char *c[2] = { getenv("NAMCO2X_LIB"), base };
+    for (int k = 0; k < 2 && !pk_lib[0]; k++) {
+        if (!c[k] || !c[k][0]) continue;
+        char gl[1200]; path_join(gl, sizeof gl, c[k], "games.list");
+        if (pf_size(gl) > 0) snprintf(pk_lib, sizeof pk_lib, "%s", c[k]);
+    }
+    if (!pk_lib[0]) return;
+    const char *ai = getenv("APPIMAGE");                                     /* portable mode: a folder beside the launcher's AppImage */
+    if (ai && *ai) { char d[1100]; snprintf(d, sizeof d, "%s", ai); char *e = strrchr(d, '/'); if (e) *e = 0;
+                     char p[1200]; path_join(p, sizeof p, d, "namco-2x-systems-data"); if (pf_isdir(p)) snprintf(pk_root, sizeof pk_root, "%s", p); }
+    if (!pk_root[0]) {
+        const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+        if (x && *x) snprintf(pk_root, sizeof pk_root, "%s/namco-2x-systems", x);
+        else snprintf(pk_root, sizeof pk_root, "%s/.local/share/namco-2x-systems", h ? h : ".");
+    }
+    { char t[1100]; snprintf(t, sizeof t, "%s", pk_root); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; pf_mkdir(t); *q = '/'; } pf_mkdir(t); }
+    /* games.list: keys|folder|target|bin|app|icon|data|title|zips|extra|style|desc -- matched to the launcher's games by their first zip */
+    char gl[1200]; path_join(gl, sizeof gl, pk_lib, "games.list");
+    FILE *f = pf_fopen(gl, "r"); if (!f) return;
+    char line[1024];
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        char *fld[12]; int nf = 0; char *q = line;
+        while (nf < 12) { fld[nf++] = q; char *bar = strchr(q, '|'); if (!bar) break; *bar = 0; q = bar + 1; }
+        if (nf < 9) continue;
+        char z[200]; snprintf(z, sizeof z, "%s", fld[8]); char *sp = strchr(z, ' '); if (sp) *sp = 0;
+        for (int i = 0; i < NGAMES; i++) {
+            char gz[200]; snprintf(gz, sizeof gz, "%s", games[i].zips); char *s2 = strchr(gz, ' '); if (s2) *s2 = 0;
+            if (strcmp(z, gz)) continue;
+            char *cm = strchr(fld[0], ','); if (cm) *cm = 0;
+            snprintf(PK[i].key, sizeof PK[i].key, "%s", fld[0]); snprintf(PK[i].bin, sizeof PK[i].bin, "%s", fld[3]);
+            snprintf(PK[i].app, sizeof PK[i].app, "%s", fld[4]); snprintf(PK[i].data, sizeof PK[i].data, "%s", fld[6]); PK[i].have = true;
+        }
+    }
+    fclose(f);
+#endif
+}
+/* the game's AppImage, or (the .deb) the script with the game installed beside it; s->dir = the game's data folder */
+static bool pk_find(int i)
+{
+    gstate_t *s = &S[i];
+    if (!PK[i].have) return false;
+    char p[1300];
+    path_join(s->dir, sizeof s->dir, pk_root, PK[i].data);
+    path_join(p, sizeof p, pk_lib, PK[i].bin);
+    char sc[1200]; path_join(sc, sizeof sc, pk_lib, "namco-2x-launch");
+    if (pf_size(p) > 0 && pf_size(sc) > 0) { snprintf(s->exe, sizeof s->exe, "%s", sc); s->pk = 1; return true; }
+    char d[5][1100]; int nd = 0; const char *ai = getenv("APPIMAGE"), *h = getenv("HOME");
+    if (ai && *ai) { snprintf(d[nd], 1100, "%s", ai); char *e = strrchr(d[nd], '/'); if (e) { *e = 0; nd++; } }
+    if (C.games_dir[0]) snprintf(d[nd++], 1100, "%s", C.games_dir);
+    if (h) { snprintf(d[nd++], 1100, "%s/Applications", h); snprintf(d[nd++], 1100, "%s/Downloads", h); }
+    for (int k = 0; k < nd; k++) {
+        const char *suf[2] = { "-x86_64.AppImage", ".AppImage" };
+        for (int j = 0; j < 2; j++) {
+            char n[128]; snprintf(n, sizeof n, "%s%s", PK[i].app, suf[j]); path_join(p, sizeof p, d[k], n);
+            if (pf_size(p) > 0) { snprintf(s->exe, sizeof s->exe, "%s", p); s->pk = 2; return true; }
+        }
+    }
+    return false;
+}
+
 static int roots(char r[6][1100])                       /* where the games are looked for: beside the launcher and up to two
                                                          * folders above, then the games folder of Settings and the one above it */
 {
@@ -132,7 +209,11 @@ static int roots(char r[6][1100])                       /* where the games are l
 static void find_program(int i)
 {
     const game_t *g = &games[i]; gstate_t *s = &S[i];
-    s->exe[0] = s->dir[0] = 0; s->by_hand = false;
+    s->exe[0] = s->dir[0] = 0; s->by_hand = false; s->pk = 0;
+    if (prog[i][0] && pf_size(prog[i]) > 0 && packaged() && strstr(prog[i], ".AppImage") && PK[i].have) {   /* an AppImage chosen by hand */
+        snprintf(s->exe, sizeof s->exe, "%s", prog[i]); path_join(s->dir, sizeof s->dir, pk_root, PK[i].data); s->pk = 2; s->by_hand = true; return;
+    }
+    if (!(prog[i][0] && pf_size(prog[i]) > 0) && packaged()) { pk_find(i); return; }
     if (prog[i][0] && pf_size(prog[i]) > 0) {                                /* chosen by hand */
         char d[1100]; snprintf(d, sizeof d, "%s", prog[i]);
         char *e = strrchr(d, '/'), *e2 = strrchr(d, '\\'); if (e2 > e) e = e2; if (e) e[1] = 0; else snprintf(d, sizeof d, ".");
@@ -183,6 +264,30 @@ static void check_roms(int i)
 {
     const game_t *g = &games[i]; gstate_t *s = &S[i];
     s->missing[0] = 0; s->roms_ok = true;
+    if (packaged() && PK[i].have) {                                           /* the packages: the ROM folder, the game's own roms/ and the places
+                                                                               * namco-2x-launch takes zips from (beside the AppImage, ~/Downloads, ~) */
+        char gd[1200]; path_join(gd, sizeof gd, pk_root, PK[i].data);
+        char list0[300]; snprintf(list0, sizeof list0, "%s", g->zips); char *sv = NULL; const char *h = getenv("HOME");
+        char ad[1100] = ""; if (s->pk == 2) { snprintf(ad, sizeof ad, "%s", s->exe); char *e = strrchr(ad, '/'); if (e) *e = 0; }
+        for (char *grp = strtok_r(list0, " ", &sv); grp; grp = strtok_r(NULL, " ", &sv)) {
+            char f[1300], r[1300]; bool ok = zip_find(grp, f, sizeof f, r, sizeof r, gd);
+            char tmp[200]; snprintf(tmp, sizeof tmp, "%s", grp);
+            for (char *t = strtok(tmp, "/"); t && !ok; t = strtok(NULL, "/")) {
+                char p[1300];
+                if (ad[0]) { path_join(p, sizeof p, ad, t); ok = pf_size(p) > 0; if (!ok) { char rr[1200]; path_join(rr, sizeof rr, ad, "roms"); path_join(p, sizeof p, rr, t); ok = pf_size(p) > 0; } }
+                if (!ok && h) { snprintf(p, sizeof p, "%s/Downloads/%s", h, t); ok = pf_size(p) > 0; }
+                if (!ok && h) { snprintf(p, sizeof p, "%s/%s", h, t); ok = pf_size(p) > 0; }
+            }
+            if (!ok && grp == list0) {                                        /* the game's own zip (the board's may be inside it) */
+                s->roms_ok = false; const size_t l = strlen(s->missing);
+                snprintf(s->missing + l, sizeof s->missing - l, "%s%s", l ? ", " : "", grp);
+            }
+        }
+        s->zips_ok = s->roms_ok;
+        char ex[1300]; path_join(ex, sizeof ex, gd, "extracted"); s->ex[0] = 0;
+        if (pf_dir_has_files(ex)) { snprintf(s->ex, sizeof s->ex, "%s", ex); if (!s->roms_ok) { s->roms_ok = true; s->missing[0] = 0; } }
+        return;
+    }
     char list[300]; snprintf(list, sizeof list, "%s", g->zips);
     char *save = NULL;
     for (char *grp = strtok_r(list, " ", &save); grp; grp = strtok_r(NULL, " ", &save)) {
@@ -207,7 +312,7 @@ static void check_roms(int i)
 static void scan_all(void)
 {
     for (int i = 0; i < NGAMES; i++) { find_program(i); check_roms(i); }
-    char lp[1100]; path_join(lp, sizeof lp, base, "launcher.log");                  /* what was found where: for when a game is missing */
+    char lp[1100]; path_join(lp, sizeof lp, packaged() ? pk_root : base, "launcher.log");                  /* what was found where: for when a game is missing */
     FILE *f = pf_fopen(lp, "w"); if (!f) return;
     char R[6][1100]; const int nr = roots(R);
     fprintf(f, "Game launcher %s %s %.10s\nROM folder: %s\nLooked for the games in:\n", LAUNCHER_VERSION, LAUNCHER_BUILD_COMMIT, LAUNCHER_BUILD_DATE, C.rom_dir[0] ? C.rom_dir : "(none)");
@@ -390,6 +495,11 @@ static void play(int i, int mode)
 {
     const game_t *g = &games[i]; gstate_t *s = &S[i];
     find_program(i);
+    if (!s->exe[0] && packaged()) {
+        char a[200]; snprintf(a, sizeof a, "Put %s-x86_64.AppImage beside the launcher,", PK[i].have ? PK[i].app : g->pkg ? g->pkg : g->target);
+        message(g->title, PK[i].have ? "This game is not installed." : "This game is not in this package.", a, "or set the folder with the AppImages in Settings (F3 picks one).");
+        return;
+    }
     if (!s->exe[0]) {
         char how[200];
         if (!strcmp(g->folder, "winrun")) snprintf(how, sizeof how, "Build it with:  winrun/build.sh %s", g->id);
@@ -398,7 +508,7 @@ static void play(int i, int mode)
         message(g->title, "This game's program was not found.", how, "Built somewhere else? F3 picks its program, or set the games folder in Settings.");
         return;
     }
-    if (!stage_roms(i)) {
+    if (packaged() ? (check_roms(i), !S[i].roms_ok) : !stage_roms(i)) {
         char m[260]; snprintf(m, sizeof m, "Not found in the ROM folder: %s", s->missing);
         message(g->title, m, C.rom_dir[0] ? "Put them there, or choose another folder in Settings." : "Choose the folder with your MAME zips in Settings.", "The zips are not part of this project: you need your own copy.");
         return;
@@ -410,6 +520,30 @@ static void play(int i, int mode)
     const char *ax[] = { exarg, "--window", NULL }, *aw[] = { "--window", NULL }, *ap[] = { "extracted", NULL };
     static const char *pc_env[] = { "PROPCYCL_NO_AUTOSTART=1", NULL };
     nprocs = 0;
+    if (packaged() && s->pk) {                                                /* the packages: namco-2x-launch KEY [...], or the AppImage [...] */
+        static char romenv[1100], libenv[1120]; snprintf(romenv, sizeof romenv, "NAMCO2X_ROMS=%s", C.rom_dir);
+        snprintf(libenv, sizeof libenv, "NAMCO2X_LIB=%s", pk_lib);            /* (the .deb's script: its games.list and programs are ours) */
+        pf_mkdir(s->dir);
+        const int nk = s->pk == 1;                                            /* the .deb's script takes the game's key first */
+        if (!strcmp(g->id, "driveyes") && mode > 0) {
+            const char *v = mode == 1 ? "DE_DISPLAY" : "DE_SPLIT", *m = mode == 1 ? "--fullscreen" : "--window";
+            static char e[3][32]; static const char *env[3][5]; static char cabs[3][4];
+            const char *side[3] = { "L", "R", "C" }, *scr[3] = { "left", "right", "centre" }; const int cab[3] = { 2, 3, 1 };
+            for (int k = 0; k < 3; k++) {
+                snprintf(e[k], sizeof e[k], "%s=%s", v, side[k]);
+                env[k][0] = e[k]; env[k][1] = "N22_ONE_PC=1"; env[k][2] = romenv; env[k][3] = nk ? libenv : NULL; env[k][4] = NULL;
+                snprintf(cabs[k], sizeof cabs[k], "%d", cab[k]);
+                const char *a[12]; int n = 0; if (nk) a[n++] = PK[i].key;
+                a[n++] = m; a[n++] = "--screen"; a[n++] = scr[k]; a[n++] = "--link"; a[n++] = cabs[k]; a[n++] = "--link-cabinets"; a[n++] = "3";
+                if (k < 2) a[n++] = "--mute"; a[n] = NULL;
+                if (pf_spawn(&procs[nprocs], s->exe, a, s->dir, env[k])) nprocs++;
+                SDL_Delay(300);
+            }
+        } else {
+            const char *a[3] = { nk ? PK[i].key : NULL, NULL, NULL }; const char *env[3] = { romenv, nk ? libenv : NULL, NULL };
+            if (pf_spawn(&procs[0], s->exe, a, s->dir, env)) nprocs = 1;
+        }
+    } else
     if (!strcmp(g->id, "driveyes") && mode > 0) {                            /* Driver's Eyes' three boards, linked on this PC */
         const char *v = mode == 1 ? "DE_DISPLAY" : "DE_SPLIT", *m = mode == 1 ? "--fullscreen" : "--window";
         static char e[3][32]; static const char *env[3][3]; static char cabs[3][4];
@@ -861,7 +995,8 @@ int main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1"); SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");   /* (Windows: the window's icon, res/launcher.ico) */
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     { char *b = SDL_GetBasePath(); snprintf(base, sizeof base, "%s", b ? b : "./"); if (b) SDL_free(b); }
-    path_join(cfg_path, sizeof cfg_path, base, "launcher.cfg");
+    pk_init();                                                               /* the Linux packages (games.list beside the launcher) */
+    path_join(cfg_path, sizeof cfg_path, packaged() ? pk_root : base, "launcher.cfg");   /* (packaged: the program's folder is read-only) */
     cfg_load();
     if (!C.rom_dir[0]) {                                                     /* first start: a roms/ folder beside it, if there is one */
         char r[1100]; path_join(r, sizeof r, base, "roms"); if (pf_isdir(r)) snprintf(C.rom_dir, sizeof C.rom_dir, "%s", r);

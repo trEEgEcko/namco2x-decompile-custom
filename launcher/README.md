@@ -27,3 +27,8 @@ launcher, says where each game was found, or what it looked for.
 
 `build-windows.sh` builds `GameLauncher.exe` into `windows-release/` with `fonts/` and `logos/` beside it.
 The settings live in `launcher.cfg` beside the program.
+
+**Linux packages** (`packaging/linux/`): the `.deb` installs it as `namco-2x-launcher`, and `GameLauncher-x86_64.AppImage` is built
+beside the games' AppImages. There it starts the installed games through `namco-2x-launch` (or the game AppImages found beside it),
+hands them the ROM folder (`NAMCO2X_ROMS`), and keeps `launcher.cfg` in `~/.local/share/namco-2x-systems/` (the package folder is
+read-only); see `packaging/linux/README.md`.
