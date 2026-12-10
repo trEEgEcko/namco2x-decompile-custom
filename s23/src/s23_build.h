@@ -33,7 +33,7 @@ typedef struct {
     int uvslack;                                       /* s23_game.crack_fill's entries: the uv box (uv_clamp) a whole texel in from a corner's u / v -- the sky dome's corners reach just past its art (0xD00) */
     int zsub;                                          /* (s23_game.h direct_zneg) between equal keys: how far below 0 a direct quad's depth went (more = nearer) */
     int noalpha;                                       /* s23_game.alpha_entry said no: neither the polygon alpha nor the alpha pen (pen 0 texels) */
-    int keyed;                                         /* s23_game.direct_key_pal: its two key pens are transparent */
+    int keyed;                                         /* 1 = s23_game.direct_key_pal / 2 = direct_key_pal2: that palette's two key pens are transparent */
     int shadow;                                        /* s23_game.shadow_once: a shadow piece -- each pixel darkened once, however many pieces cover it */
     int fog;                                           /* takes the depth fog (bit 15 of its colour word clear, as Super System 22's C-fog gate) */
 } s23_poly;

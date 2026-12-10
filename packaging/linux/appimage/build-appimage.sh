@@ -22,6 +22,7 @@ while IFS='|' read -r keys folder target bin app icon data title zips extra styl
     cp "$LIB/$bin" "$LIB/namco-2x-launch" "$AD/usr/lib/namco-2x-systems/"
     grep "^$(printf %s "$keys" | sed 's/[][\.*^$]/\\&/g')|" "$STAGE/.games" > "$AD/usr/lib/namco-2x-systems/games.list"   # its own line only
     [ "$folder" = aking ] && cp "$LIB/aking_subtitles.txt" "$AD/usr/lib/namco-2x-systems/"
+    [ -d "$LIB/fonts" ] && cp -r "$LIB/fonts" "$AD/usr/lib/namco-2x-systems/"     # the menu's font (s23/src/eng/eng_ui.c)
     cp -L "$SDL" "$AD/usr/lib/bundled/libSDL2-2.0.so.0"
     cp -r "$STAGE/usr/share/doc/namco-2x-systems/"* "$AD/usr/share/doc/namco-2x-systems/"
     cp "$STAGE/usr/share/applications/$icon.desktop" "$AD/$icon.desktop"

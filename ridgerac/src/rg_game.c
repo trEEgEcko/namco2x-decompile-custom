@@ -36,6 +36,19 @@ static const eng_rom_t rg_roms[] = {
     { "c74.bin", 0x4000, NULL, NULL },        /* the sound MCU BIOS: namcoc74.zip */
 };
 
+/* WIDESCREEN HUD (rr_game.h hud_marks): the race HUD's top banner, tiles 0x1255..0x1260 in row 1, shows only while racing -- from the
+ * start's countdown to the finish (measured over a whole race, its result, the attract, the course and transmission select: never
+ * elsewhere). Without its own marks the game took Rave Racer's gear-ladder cells, never up here, and the HUD stayed in the 4:3 middle
+ * whatever "at the screen edge" said (GitHub #4) */
+static const uint16_t rg_hud_marks[][3] = { { 1, 11, 0x1255 }, { 1, 16, 0x125A }, { 1, 24, 0x1260 } };
+/* ...the HUD polygons the band / depth rules miss: they are models in the world's band at a small depth -- 259 the tacho needle, 262 the
+ * course map, 260 / 261 the cars on it (measured in a race frame, RR_QUADLOG). Left behind, the needle stood off its dial and the map
+ * under the TIME counter */
+static const uint16_t rg_hud_codes[] = { 259, 260, 261, 262, 263 };   /* 263: the long course's map (Advanced, T.T.) -- 262 is the short one's */
+/* ...and TIME (text cells 11..16 of rows 1..4: x 176..272) and POSITION with its "13 / 13" (cells 19..30: x 304..496) stay where the game
+ * puts them, at the top of the middle, while the rest goes to the edges (pushed apart, "/ 13" left POSITION's 13 behind) */
+static const int rg_hud_push[][5] = { { 168, 8, 280, 88, 0 }, { 296, 8, 496, 88, 0 } };   /* (the edge at 496: LAP TIME starts there) */
+
 static const rr_game_t rg = {
     .name = "ridgerac", .title = "Ridge Racer", .cfg_file = "rg_controls.cfg", .nv_file = "rg_eeprom.nv", .entry = L_9C74,
     .prg = { "rr2_prguub.6d", "rr2_prgumb.8d", "rr2_prglmb.2d", "rr2_prgllb.4d" },  /* ROM_LOAD32_BYTE offsets 0, 1, 2, 3 */
@@ -54,8 +67,11 @@ static const rr_game_t rg = {
     .gas_max = 0x610, .brake_max = 0x610,             /* ADC.1 / ADC.2 (0, 0x610) */
     .gas_delta = 160, .brake_delta = 160,             /* PORT_KEYDELTA(160) */
     .spin_pc = 0, .spin_op = 0,
+    .hud_marks = rg_hud_marks, .n_hud_marks = 3,
+    .hud_codes = rg_hud_codes, .n_hud_codes = 5, .hud_push = rg_hud_push, .n_hud_push = 2,
     .zips = rg_zips, .nzips = 2, .roms = rg_roms, .nroms = (int)(sizeof rg_roms / sizeof rg_roms[0]),
     .log_file = "ridgeracer.log",
+    .no_link = true,                                  /* the cabinet was single: no link play, no LAN (Ridge Racer 2 and Rave Racer link) */
 };
 const rr_game_t *g_rr_game = &rg;
 

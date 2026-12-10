@@ -47,6 +47,11 @@ typedef struct {
      * alpha test off for the quad. */
     int  write_prio_alpha;
     int  texel_centre;       /* sample (u + 0.5, v + 0.5), as MAME's poly3d_drawquad does */
+    /* CRACK FILL (a game's choice, 0 = off): above the board's own resolution, each 3D polygon's edges move out by this many RENDER
+     * pixels (its texture coordinates kept) -- neighbouring polygons whose shared edges were projected a hair apart (separate objects,
+     * separately transformed) left a thin line of what lies behind (Rave Racer: the sky across the road from 1440p). Not the direct
+     * (2D) quads, nor a sub-window's (mirror, radar), nor at 640x480, where the board's own picture is kept exactly */
+    float crack_fill;
     /* 1 = this quad is fogged, *f filled. May be NULL (no fog on this board). */
     int  (*fog_quad)(const geo_quad *q, eng_fog *f);
     /* per-channel poly fade, applied after fog; NULL = none */

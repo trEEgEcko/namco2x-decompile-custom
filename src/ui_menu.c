@@ -1,5 +1,6 @@
 /*
- * ui_menu.c — Nuklear menu bar: File (Restart / Exit) / Display / Audio / Levels / ...
+ * ui_menu.c — the menu: Nuklear. namco2x-experimental: the console-style screen of engine/eng_console.h -- Game / Display /
+ * Audio / Controls / Levels / Maps / Record / Tools as categories down the left, one row per setting, saved at once.
  *
  * Nuklear is an immediate-mode GUI, so there is no widget tree to keep in
  * sync: the menu is rebuilt every frame from the state below.
@@ -27,6 +28,8 @@
 #include "../third_party/nuklear.h"
 #include "../third_party/nuklear_sdl_gl2.h"
 #include "../engine/eng_nk_style.h"
+#include "../engine/eng_nk_click.h"
+#include "../engine/eng_console.h"      /* the console-style menu (namco2x-experimental) */
 
 #include "ui_menu.h"
 #include "propcycl.h"
@@ -79,7 +82,7 @@ void ui_controls_defaults(void) {
 #define CFG_PATH "propcycl_controls.cfg"
 
 #include "eng_vsync.h"
-int g_ui_fps = ENG_VSYNC_DEFAULT;          /* Display > Frame rate: pictures a second, 0 = Auto, the default (engine/eng_vsync.h; main.c applies it) */
+int g_ui_fps = ENG_VSYNC_DEFAULT;          /* Display > Screen refresh: pictures a second, 0 = Auto, the default (engine/eng_vsync.h; main.c applies it) */
 
 int ui_controls_save(void) {
     FILE *f = fopen(CFG_PATH, "w");
@@ -389,9 +392,8 @@ static void apply_display(void) {
 void ui_init(SDL_Window *win) {
     g_win = win;
     ctx = nk_sdl_init(win);
-    struct nk_font_atlas *atlas;
-    nk_sdl_font_stash_begin(&atlas);
-    nk_sdl_font_stash_end();
+    ecm_init(ctx, win, "Prop Cycle", 13);   /* the fonts: the classic one (the picker windows) and the menu's */
+    ecm_paused = true;                      /* (the game stops while this menu is open: main.c menu_frozen) */
     eng_nk_style_highlight(ctx);
     ui_controls_defaults();
     ui_controls_load();          /* a saved remap wins over the defaults */
@@ -413,26 +415,32 @@ void ui_init(SDL_Window *win) {
 void ui_shutdown(void) { if (ctx) nk_sdl_shutdown(); ctx = NULL; }
 bool ui_is_open(void) { return menu_open; }
 bool ui_cancel_capture(void) { if (rebinding < 0) return false; rebinding = -1; return true; }   /* Escape while a key is being rebound */
+static const ecm_ops menu_ops;
 void ui_toggle(void) {
+    if (!menu_open) ecm_open(&menu_ops);         /* opens on Game > Resume */
     menu_open = !menu_open;
     if (!menu_open) rebinding = -1;
     SDL_SetRelativeMouseMode(SDL_FALSE);
 }
 
-void ui_input_begin(void) { if (ctx) nk_input_begin(ctx); }
+void ui_input_begin(void) { if (ctx) { nk_input_begin(ctx); nkc_begin(); } }
 void ui_input_end(void)   { if (ctx) nk_input_end(ctx); }
 
 bool ui_handle_event(SDL_Event *e) {
     if (!ctx) return false;
-    /* Capture a key for rebinding before Nuklear sees it. */
-    if (menu_open && rebinding >= 0 && e->type == SDL_KEYDOWN) {
-        if (e->key.keysym.scancode != SDL_SCANCODE_ESCAPE)
-            ui_binding[rebinding] = e->key.keysym.scancode;
-        rebinding = -1;
+    /* Capture a key for rebinding before the menu sees it (Esc / pad B: cancel). */
+    if (menu_open && rebinding >= 0) {
+        if (e->type == SDL_KEYDOWN && !e->key.repeat) {
+            if (e->key.keysym.scancode != SDL_SCANCODE_ESCAPE) { ui_binding[rebinding] = e->key.keysym.scancode; rebinding = -1; ui_controls_save(); }
+            else rebinding = -1;
+        } else if (e->type == SDL_CONTROLLERBUTTONDOWN && e->cbutton.button == SDL_CONTROLLER_BUTTON_B) rebinding = -1;
         return true;
     }
     if (!menu_open) return false;
-    nk_sdl_handle_event(e);
+    const int k = ecm_key(e);
+    if (k >= 0) { ecm_nav(&menu_ops, k); return true; }
+    if (e->type == SDL_KEYDOWN || e->type == SDL_KEYUP || e->type == SDL_CONTROLLERAXISMOTION || e->type == SDL_CONTROLLERBUTTONUP) return true;
+    nkc_event(e);                /* the mouse (a quick click held a frame: engine/eng_nk_click.h) */
     return true;                 /* menu open: the game does not see input */
 }
 
@@ -462,20 +470,234 @@ void render_banner_pick_set(int idx);
 static bool restart_req = false;
 bool ui_restart_requested(void) { return restart_req; }
 
+/* ---- THE MENU: the console-style screen of engine/eng_console.h (namco2x-experimental) -------------------------------------
+ * The pages: Game, Display, Audio, Controls, Levels, Maps, Record, Tools (the object / billboard / banner pickers). Every choice is
+ * applied at once and saved (ui_controls_save) -- no Save buttons. */
+enum { P_GAME, P_DISPLAY, P_AUDIO, P_CONTROLS, P_LEVELS, P_MAPS, P_RECORD, P_TOOLS, P_N };
+static const char *const page_names[P_N] = { "Game", "Display", "Audio", "Controls", "Levels", "Maps", "Record", "Tools" };
+static bool quit_req;
+static int end_phase = 0;                                   /* Levels > Ending phase */
+static const char *const ph_lbl[13] = { "0 fly-in", "1", "2", "3 staff roll", "4", "5", "6", "7 landing", "8 portrait", "9 BAD ending", "10", "11 re-enter", "12 END card" };
+enum { DR_WIDE, DR_HUD, DR_MODE, DR_RES, DR_ASPECT, DR_FPS, DR_TEXF, DR_ANISO, DR_FX, DR_N };
+enum { LV_ADV0 = 0, LV_NOV0 = 4, LV_CLEARED = 7, LV_BAD, LV_PHASE, LV_GO, LV_N };
+static int pc_cyc(int v, int d, int n) { return ((v + d) % n + n) % n; }
+static int pc_res_index(void) { for (int i = 0; i < nmodes; i++) if (modes[i].w == want_w && modes[i].h == want_h) return i; return -1; }   /* -1 = Native */
+
+static int o_npages(void) { return P_N; }
+static const char *o_name(int t) { return page_names[t]; }
+static int o_nrows(int t)
+{
+    switch (t) {
+    case P_GAME: return 5;
+    case P_DISPLAY: return DR_N;
+    case P_AUDIO: return 1;
+    case P_CONTROLS: return 1 + ACT_COUNT + 1;
+    case P_LEVELS: return LV_N;
+    case P_MAPS: return 5;
+    case P_RECORD: return 1;
+    case P_TOOLS: return 3;
+    }
+    return 0;
+}
+static bool o_has_value(int t, int r)
+{
+    if (t == P_DISPLAY || t == P_AUDIO || t == P_RECORD || t == P_TOOLS) return true;
+    if (t == P_CONTROLS) return r == 0;
+    if (t == P_LEVELS) return r == LV_PHASE;
+    return false;
+}
+static bool o_enabled(int t, int r)
+{
+    extern int g_eng_tex_filter_setting;
+    if (t == P_DISPLAY && r == DR_HUD) return widescreen;
+    if (t == P_DISPLAY && r == DR_ASPECT) return !widescreen;
+    if (t == P_DISPLAY && r == DR_ANISO) return g_eng_tex_filter_setting >= 3;
+    if (t == P_MAPS && r == 4) return map_on;
+    return true;
+}
+static void o_text(int t, int r, char *l, size_t ln, char *v, size_t vn)
+{
+    extern int g_eng_tex_filter_setting, g_eng_tex_aniso_setting, g_sprite_smooth;
+    *l = 0; *v = 0;
+    switch (t) {
+    case P_GAME: { extern int input_test_on(void);
+        static const char *const nm[5] = { "Resume", "Test mode", "Service button", "Restart", "Exit" };
+        snprintf(l, ln, "%s", nm[r]);
+        if (r == 1) snprintf(v, vn, "%s", input_test_on() ? "ON" : "OFF");
+        else if (r == 2) snprintf(v, vn, "press");
+        break; }
+    case P_DISPLAY:
+        switch (r) {
+        case DR_WIDE:   snprintf(l, ln, "Widescreen"); snprintf(v, vn, "%s", widescreen ? "ON (fill the window)" : "OFF (4:3 picture)"); break;
+        case DR_HUD:    snprintf(l, ln, "Widescreen HUD"); snprintf(v, vn, "%s", wide_hud_edges ? "at the corners" : "original (centre)"); break;
+        case DR_MODE:   { static const char *const wm[3] = { "Windowed", "Fullscreen (desktop)", "Fullscreen (exclusive)" };
+                          snprintf(l, ln, "Window mode"); snprintf(v, vn, "%s", wm[win_mode < 0 || win_mode > 2 ? 0 : win_mode]); break; }
+        case DR_RES:    snprintf(l, ln, "Resolution");
+                        if (want_w <= 0 || want_h <= 0) snprintf(v, vn, "Native (window size)"); else snprintf(v, vn, "%d x %d  %s", want_w, want_h, ratio_name(want_w, want_h)); break;
+        case DR_ASPECT: snprintf(l, ln, "Aspect ratio"); snprintf(v, vn, "%s", widescreen ? "(widescreen is on)" : aspects[cur_aspect].label); break;
+        case DR_FPS:    snprintf(l, ln, "Screen refresh"); snprintf(v, vn, "%s", eng_vsync_rate_name(g_ui_fps)); break;
+        case DR_TEXF:   { static const char *const nm[5] = { "Off (arcade)", "Bilinear (3D only)", "Sharp bilinear (3D only)", "Trilinear (3D only)", "Sharp trilinear (3D only)" };
+                          snprintf(l, ln, "3D texture filter"); snprintf(v, vn, "%s", nm[g_eng_tex_filter_setting < 0 || g_eng_tex_filter_setting > 4 ? 0 : g_eng_tex_filter_setting]); break; }
+        case DR_ANISO:  snprintf(l, ln, "Anisotropic filter"); if (g_eng_tex_aniso_setting) snprintf(v, vn, "%dx", g_eng_tex_aniso_setting); else snprintf(v, vn, "Off"); break;
+        case DR_FX:     snprintf(l, ln, "Effects (dust, mud, spray)"); snprintf(v, vn, "%s", g_sprite_smooth ? "Smooth (2D effects only)" : "Off (arcade)"); break;
+        }
+        break;
+    case P_AUDIO: snprintf(l, ln, "Volume"); snprintf(v, vn, "%d%%", (int)(audio_hle_volume() * 100.0f + 0.5f)); break;
+    case P_CONTROLS:
+        if (r == 0) { snprintf(l, ln, "Free play"); snprintf(v, vn, "%s", W16(0x3FF4) ? "ON (no coins needed)" : "OFF (coins)"); }
+        else if (r <= ACT_COUNT) {
+            const int a = r - 1; const char *k = SDL_GetScancodeName(ui_binding[a]);
+            snprintf(l, ln, "%s", act_names[a]);
+            snprintf(v, vn, "%s", rebinding == a ? "press a key..." : (k && *k) ? k : "(none)");
+        } else snprintf(l, ln, "Reset keyboard defaults");
+        break;
+    case P_LEVELS: {
+        static const char *const adv[4] = { "Day 1  Level 1 CLIFF ROCK", "Day 2  Level 2 WIND WOODS", "Day 3  Level 3 INDUSTARN", "Day 4  FINAL STAGE" };
+        static const char *const nov[3] = { "Level 1 CLIFF ROCK", "Level 2 WIND WOODS", "Level 3 INDUSTARN" };
+        if (r < LV_NOV0) { snprintf(l, ln, "Advanced: %s", adv[r]); }
+        else if (r < LV_CLEARED) snprintf(l, ln, "Novice: %s", nov[r - LV_NOV0]);
+        else if (r == LV_CLEARED) snprintf(l, ln, "Ending: cleared");
+        else if (r == LV_BAD) snprintf(l, ln, "Ending: bad (time up)");
+        else if (r == LV_PHASE) { snprintf(l, ln, "Ending phase"); snprintf(v, vn, "%s", ph_lbl[end_phase]); }
+        else snprintf(l, ln, "Go to the ending phase");
+        break; }
+    case P_MAPS: if (r < 4) snprintf(l, ln, "Course %d map (free look)", r); else snprintf(l, ln, "Exit map view"); break;
+    case P_RECORD: { extern int flight_rec_active(void);
+        snprintf(l, ln, "Flight recording"); snprintf(v, vn, "%s", flight_rec_active() ? "ON (recording...)" : "OFF"); break; }
+    case P_TOOLS: {
+        static const char *const nm[3] = { "Object list", "Billboard list", "Banner list" };
+        const bool on = r == 0 ? objects_open : r == 1 ? billboards_open : banners_open;
+        snprintf(l, ln, "%s", nm[r]); snprintf(v, vn, "%s", on ? "shown" : "hidden"); break; }
+    }
+}
+static void o_change(int t, int r, int dir)
+{
+    extern int g_eng_tex_filter_setting, g_eng_tex_aniso_setting, g_sprite_smooth;
+    const int d = dir ? dir : 1;
+    switch (t) {
+    case P_GAME: { extern int input_test_on(void); extern void input_set_test(int), input_service_pulse(void);
+        if (r == 1) { input_set_test(!input_test_on()); ui_toggle(); }          /* on to see the test menu; off to leave it */
+        else if (dir != 0) break;
+        else if (r == 0) ui_toggle();
+        else if (r == 2) { input_service_pulse(); ui_toggle(); }
+        else if (r == 3) { restart_req = true; quit_req = true; }               /* power-cycle: main() re-launches the program */
+        else quit_req = true;
+        break; }
+    case P_DISPLAY:
+        switch (r) {
+        case DR_WIDE:   widescreen = !widescreen; break;
+        case DR_HUD:    { extern int g_wide_hud_center; wide_hud_edges = !wide_hud_edges; g_wide_hud_center = !wide_hud_edges; break; }
+        case DR_MODE:   win_mode = pc_cyc(win_mode, d, 3); apply_display(); break;
+        case DR_RES: {
+            if (nmodes == 0) build_modes();
+            const int i = pc_cyc(pc_res_index() + 1, d, nmodes + 1) - 1;          /* -1 = Native, then the modes */
+            want_w = i < 0 ? 0 : modes[i].w; want_h = i < 0 ? 0 : modes[i].h;
+            if (want_w > 0 && (double)want_w / want_h > 1.4 && !widescreen && cur_aspect != 0) widescreen = 1;   /* a wide resolution is what widescreen is for */
+            if (win_mode == 2) apply_display();                                   /* exclusive: it is the display mode too */
+            break; }
+        case DR_ASPECT: cur_aspect = pc_cyc(cur_aspect, d, NASPECT); break;
+        case DR_FPS:    g_ui_fps = eng_vsync_rate_step(g_ui_fps, d); break;
+        case DR_TEXF:   g_eng_tex_filter_setting = pc_cyc(g_eng_tex_filter_setting, d, 5); break;
+        case DR_ANISO:  { static const int lv[5] = { 0, 2, 4, 8, 16 }; int i = 0; for (int k = 0; k < 5; k++) if (lv[k] == g_eng_tex_aniso_setting) i = k;
+                          g_eng_tex_aniso_setting = lv[pc_cyc(i, d, 5)]; break; }
+        case DR_FX:     g_sprite_smooth = !g_sprite_smooth; break;
+        }
+        ui_controls_save();
+        break;
+    case P_AUDIO: {
+        int v = (int)(audio_hle_volume() * 100.0f + 0.5f) + (dir ? dir * 5 : 10);
+        if (v > 100) v = dir ? 100 : 0;                                           /* select wraps 100 -> mute */
+        if (v < 0) v = 0;
+        audio_hle_set_volume(v / 100.0f); ui_controls_save();
+        break; }
+    case P_CONTROLS:
+        if (r == 0) { const int fp = !W16(0x3FF4); W16_SET(0x3FF4, fp ? 1 : 0); g_freeplay_cfg = fp; ui_controls_save(); }
+        else if (dir != 0) break;
+        else if (r <= ACT_COUNT) rebinding = r - 1;                                /* the next key (ui_handle_event) */
+        else { ui_controls_defaults(); ui_controls_save(); }
+        break;
+    case P_LEVELS: { extern void level_select_request(int adv, int course); extern void level_select_ending(int cleared, int phase, int32_t total);
+        if (r == LV_PHASE) { end_phase = pc_cyc(end_phase, d, 13); break; }
+        if (dir != 0) break;
+        if (r < LV_NOV0) level_select_request(1, r);
+        else if (r < LV_CLEARED) level_select_request(0, r - LV_NOV0);
+        else if (r == LV_CLEARED) level_select_ending(1, -1, 8995);
+        else if (r == LV_BAD) level_select_ending(0, -1, 8995);
+        else level_select_ending(end_phase != 9, end_phase, 8995);
+        menu_open = false;
+        break; }
+    case P_MAPS:
+        if (dir != 0) break;
+        if (r < 4) { map_course = r; map_on = true; menu_open = false; map_yaw = 0.0f; map_pitch = 1.05f; map_zoom = 1.0f; map_cx = map_cy = map_cz = 0.0f; }
+        else map_on = false;
+        break;
+    case P_RECORD: { extern int flight_rec_active(void); extern void flight_rec_start(void), flight_rec_stop(void);
+        if (flight_rec_active()) flight_rec_stop(); else flight_rec_start(); break; }
+    case P_TOOLS:
+        if (r == 0) objects_open = !objects_open; else if (r == 1) billboards_open = !billboards_open; else banners_open = !banners_open;
+        break;
+    }
+}
+static void o_notes(int t, int r, void (*line)(const char *fmt, ...))
+{
+    (void)r;
+    switch (t) {
+    case P_GAME:
+        line("Resume: back to the game.  Test mode / Service: the cabinet's test switch (F2) and service button (9).");
+        line("Restart: switch the machine off and on again.  Exit: close the program. Settings are saved as soon as they are changed.");
+        break;
+    case P_DISPLAY: {
+        int pw, ph; SDL_GL_GetDrawableSize(g_win, &pw, &ph); if (pw < 1 || ph < 1) SDL_GetWindowSize(g_win, &pw, &ph);
+        int rw, rh; ui_render_res(&rw, &rh); if (rw <= 0 || rh <= 0) { rw = pw; rh = ph; }
+        line("Rendering %d x %d %s  ->  window %d x %d.", rw, rh, ratio_name(rw, rh), pw, ph);
+        line("Resolution is the render size: the window keeps its own size. Widescreen: more world at the sides, the HUD in the corners.");
+        line("Screen refresh: how often the picture goes to the monitor. The game always makes 60 frames a second: above 60 each one is shown again (none are made up), below 60 some are skipped.");
+        break; }
+    case P_AUDIO: line("Left / Right: 5%% steps (hold to slide).  Select: +10%%, from 100%% back to mute."); break;
+    case P_CONTROLS: line("Select an action, then press its new key (Esc cancels). Saved at once."); break;
+    case P_LEVELS:
+        line("Start any stage directly. ADVANCED is the story mode: day N puts the story where the machine has it after the stages before it.");
+        line("The ending: the good one (final stage cleared), the bad one (time up), or any of its 13 phases.  Keys: 1-3 NOVICE, 4 final stage.");
+        break;
+    case P_MAPS: line("MMB / LMB drag = orbit.  Shift+MMB / RMB = pan.  Wheel = zoom.  WASD / QE = fly, Shift fast, Ctrl slow."); break;
+    case P_RECORD: { extern int flight_rec_active(void), flight_rec_frames(void), flight_rec_contacts(void), flight_rec_resets(void); extern const char *flight_rec_path(void);
+        if (flight_rec_active()) {
+            line("REC  %d frames, %d contact, %d resets.", flight_rec_frames(), flight_rec_contacts(), flight_rec_resets());
+            { const char *p = flight_rec_path(); if (p) line("%s", p); }
+            line("Fly the route, then stop.");
+        } else {
+            line("Records position, attitude, stick and the COLLISION COLUMN per frame; a frame with contact=1 is a wall.");
+            line("Key: F9 toggles it without the menu.");
+        }
+        break; }
+    case P_TOOLS:
+        line("Object list: every object drawn this frame -- hover a row to highlight it on screen, click to pin it.");
+        line("Billboard list: 2D sprite billboards (particle effects etc).  Banner list: text-tilemap blocks (title / tutorial / results text).");
+        line("Pause first (P), then open the menu: the lists stay still.");
+        break;
+    }
+}
+static bool o_bar(int t, int r, float *f) { if (t != P_AUDIO || r != 0) return false; *f = audio_hle_volume(); return true; }
+static void o_bar_set(int t, int r, float f) { if (t == P_AUDIO && r == 0) { audio_hle_set_volume((float)(int)(f * 100 + 0.5f) / 100.0f); ui_controls_save(); } }
+static const char *o_confirm(int t, int r, const char **d)
+{
+    if (t != P_GAME || r < 3) return NULL;
+    *d = r == 3 ? "The machine is switched off and on again." : "The program closes. Your settings are saved.";
+    return r == 3 ? "Restart the game?" : "Exit the game?";
+}
+static void o_close(void) { if (menu_open) ui_toggle(); }
+static bool o_busy(void) { return rebinding >= 0; }
+static const ecm_ops menu_ops = { o_npages, NULL, o_name, o_nrows, o_text, o_has_value, o_enabled, o_change, o_notes, o_bar, o_bar_set, o_confirm, o_close, o_busy };
+
 /* a one-line hint at the bottom of the window while the menu is closed (a pad has no Esc: how to reach the menu) */
 static char hint_text[96]; static int hint_left;
 void ui_set_hint(const char *text, int frames) { snprintf(hint_text, sizeof hint_text, "%s", text ? text : ""); hint_left = frames; }
 
 void ui_draw(SDL_Window *win, bool *quit) {
+    if (quit_req) *quit = true;
     if (ctx && !menu_open && hint_left > 0 && hint_text[0]) {
         hint_left--;
-        int hw, hh; SDL_GetWindowSize(win, &hw, &hh);
-        const float w = 440 < hw - 8 ? 440.0f : (float)hw - 8;
-        if (nk_begin(ctx, "hint", nk_rect(((float)hw - w) / 2, (float)hh - 36, w, 28), NK_WINDOW_NO_SCROLLBAR)) {
-            nk_layout_row_dynamic(ctx, 18, 1);
-            nk_label(ctx, hint_text, NK_TEXT_CENTERED);
-        }
-        nk_end(ctx);
+        ecm_draw_hint(ctx, win, hint_text, 0);
         nk_sdl_render(NK_ANTI_ALIASING_ON);
         return;
     }
@@ -483,351 +705,11 @@ void ui_draw(SDL_Window *win, bool *quit) {
     int ww, wh;
     SDL_GetWindowSize(win, &ww, &wh);
     { static int lw, lh; if (ww != lw || wh != lh) { fprintf(stderr, "[DISPLAY] f%u window now %dx%d\n", g_sys.frame_count, ww, wh); lw = ww; lh = wh; } }
-
-    if (nk_begin(ctx, "menubar", nk_rect(0, 0, (float)ww, 28),
-                 NK_WINDOW_NO_SCROLLBAR)) {
-        nk_menubar_begin(ctx);
-        nk_layout_row_begin(ctx, NK_STATIC, 20, 10);
-
-        /* ---- File ---- */
-        nk_layout_row_push(ctx, 50);
-        if (nk_menu_begin_label(ctx, "File", NK_TEXT_LEFT, nk_vec2(260, 150))) {
-            nk_layout_row_dynamic(ctx, 28, 1);
-            /* the cabinet's Test switch (a toggle) and Service button: F2 and 9 on a keyboard, and here for a pad -- the Steam Deck has none */
-            { extern int input_test_on(void); extern void input_set_test(int), input_service_pulse(void);
-              char tl[48]; snprintf(tl, sizeof tl, "Test mode: %s", input_test_on() ? "ON" : "OFF");
-              if (nk_button_label(ctx, tl)) { input_set_test(!input_test_on()); menu_open = false; }
-              if (nk_button_label(ctx, "Service button (press)")) { input_service_pulse(); menu_open = false; } }
-            /* Restart = power-cycle the cabinet: main() re-launches the
-             * program with the same arguments. Scores and settings are
-             * already saved to disk as they change. */
-            if (nk_button_label(ctx, "Restart")) { restart_req = true; *quit = true; }
-            if (nk_button_label(ctx, "Exit")) *quit = true;
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Display ---- */
-        nk_layout_row_push(ctx, 90);
-        /* a Nuklear menu has no scrollbar of its own: the rows live in a group of the menu's height (fitted to the window, at most 720), which does */
-        const float disp_h = (float)wh - 40.0f < 720.0f ? (float)wh - 40.0f : 720.0f;
-        if (nk_menu_begin_label(ctx, "Display", NK_TEXT_LEFT, nk_vec2(350, disp_h))) {
-            bool changed = false;
-            nk_layout_row_dynamic(ctx, disp_h - 26.0f, 1);
-            if (nk_group_begin(ctx, "dispscroll", NK_WINDOW_BORDER)) {
-            nk_layout_row_dynamic(ctx, 24, 1);
-            /* The one most people are looking for, first and on its own. */
-            { nk_bool w = widescreen;
-              nk_checkbox_label(ctx, widescreen ? "Widescreen: ON  (fill the window)" : "Widescreen: OFF (4:3 picture)", &widescreen);
-              if (w != widescreen) changed = true; }
-            nk_layout_row_dynamic(ctx, 18, 1);
-            nk_label(ctx, "  more world at the sides, HUD in the corners", NK_TEXT_LEFT);
-            if (widescreen) {                         /* keep the original HUD in the 4:3 centre instead */
-                extern int g_wide_hud_center;
-                nk_layout_row_dynamic(ctx, 24, 1);
-                nk_bool h = wide_hud_edges;
-                nk_checkbox_label(ctx, wide_hud_edges ? "Widescreen HUD: at the corners" : "Widescreen HUD: original (centre)", &wide_hud_edges);
-                if (h != wide_hud_edges) changed = true;
-                g_wide_hud_center = !wide_hud_edges;
-            }
-
-            nk_layout_row_dynamic(ctx, 20, 1);
-            nk_label(ctx, "Window mode", NK_TEXT_LEFT);
-            int prev_wm = win_mode;
-            if (nk_option_label(ctx, "Windowed", win_mode == 0)) win_mode = 0;
-            if (nk_option_label(ctx, "Fullscreen (desktop)", win_mode == 1)) win_mode = 1;
-            if (nk_option_label(ctx, "Fullscreen (exclusive)", win_mode == 2)) win_mode = 2;
-            if (win_mode != prev_wm) {
-                apply_display(); changed = true;
-            }
-
-            nk_label(ctx, "Resolution (render size, scaled to the window)", NK_TEXT_LEFT);
-            if (nmodes == 0) build_modes();
-            {   int cw, ch; SDL_GetWindowSize(win, &cw, &ch);
-                int pw, ph; SDL_GL_GetDrawableSize(win, &pw, &ph);
-                if (pw < 1 || ph < 1) { pw = cw; ph = ch; }
-                int rw, rh; ui_render_res(&rw, &rh);
-                if (rw <= 0 || rh <= 0) { rw = pw; rh = ph; }
-                char cur[80];
-                snprintf(cur, sizeof cur, "Rendering %d x %d  %s%s", rw, rh, ratio_name(rw, rh),
-                         (widescreen && want_w > 0 && rw != want_w) ? "  (widescreen)" : "");
-                nk_layout_row_dynamic(ctx, 20, 1);
-                nk_label(ctx, cur, NK_TEXT_LEFT);
-                snprintf(cur, sizeof cur, "  window %d x %d px", pw, ph);
-                nk_layout_row_dynamic(ctx, 18, 1);
-                nk_label(ctx, cur, NK_TEXT_LEFT);
-                /* A scrollable list, not a combo: a combo is a popup, and a
-                 * popup inside this menu (itself a popup) draws half-open
-                 * behind it in Nuklear. */
-                nk_layout_row_dynamic(ctx, 150, 1);
-                if (nk_group_begin(ctx, "resolutions", NK_WINDOW_BORDER)) {
-                    nk_layout_row_dynamic(ctx, 18, 1);
-                    for (int i = -1; i < nmodes; i++) {
-                        const int mw = i < 0 ? 0 : modes[i].w, mh = i < 0 ? 0 : modes[i].h;
-                        char b[64];
-                        const int on = mw == want_w && mh == want_h;
-                        if (i < 0) snprintf(b, sizeof b, "Native (window size)");
-                        else snprintf(b, sizeof b, "%d x %d  %s", mw, mh, ratio_name(mw, mh));
-                        if (nk_option_label(ctx, b, on) && !on) {
-                            want_w = mw; want_h = mh;
-                            /* a wide resolution is what widescreen is for */
-                            if (mw > 0 && (double)mw / mh > 1.4 && !widescreen && cur_aspect != 0) widescreen = 1;
-                            if (win_mode == 2) apply_display();   /* exclusive: it is the display mode too */
-                            changed = true;
-                        }
-                    }
-                    nk_group_end(ctx);
-                }
-            }
-
-            nk_layout_row_dynamic(ctx, 20, 1);
-            nk_label(ctx, widescreen ? "Aspect ratio (widescreen is on)" : "Aspect ratio", NK_TEXT_LEFT);
-            if (widescreen) nk_widget_disable_begin(ctx);
-            for (int i = 0; i < NASPECT; i++)
-                if (nk_option_label(ctx, aspects[i].label, cur_aspect == i) && cur_aspect != i) { cur_aspect = i; changed = true; }
-            if (widescreen) nk_widget_disable_end(ctx);
-
-            /* Frame rate: how many pictures a second; the game itself always runs at the arcade's 59.906 Hz */
-            nk_layout_row_dynamic(ctx, 20, 1);
-            nk_label(ctx, "Frame rate (the game always runs at 60)", NK_TEXT_LEFT);
-            nk_layout_row_begin(ctx, NK_STATIC, 24, 3);
-            nk_layout_row_push(ctx, 30);
-            if (nk_button_label(ctx, "<")) { g_ui_fps = eng_vsync_rate_step(g_ui_fps, -1); changed = true; }
-            nk_layout_row_push(ctx, 230);
-            nk_label(ctx, eng_vsync_rate_name(g_ui_fps), NK_TEXT_CENTERED);
-            nk_layout_row_push(ctx, 30);
-            if (nk_button_label(ctx, ">")) { g_ui_fps = eng_vsync_rate_step(g_ui_fps, +1); changed = true; }
-            nk_layout_row_end(ctx);
-            /* 3D texture filter: off is the board's own NEAREST; the others smooth the 3D polygons only (the HUD, text and sprites stay sharp);
-             * the trilinear modes add mipmaps, and the anisotropic filter rides on them */
-            { extern int g_eng_tex_filter_setting, g_eng_tex_aniso_setting;
-              static const char *const tfl[5] = { "Off", "Bilinear", "Sharp", "Trilinear", "Sharp tri." };
-              static const int lv[5] = { 0, 2, 4, 8, 16 };
-              nk_layout_row_dynamic(ctx, 18, 1);
-              nk_label(ctx, "3D texture filter (3D only; Off = arcade)", NK_TEXT_LEFT);
-              nk_layout_row_dynamic(ctx, 22, 3);
-              for (int i = 0; i < 3; i++)
-                  if (nk_option_label(ctx, tfl[i], g_eng_tex_filter_setting == i) && g_eng_tex_filter_setting != i) { g_eng_tex_filter_setting = i; changed = true; }
-              nk_layout_row_dynamic(ctx, 22, 2);
-              for (int i = 3; i < 5; i++)
-                  if (nk_option_label(ctx, tfl[i], g_eng_tex_filter_setting == i) && g_eng_tex_filter_setting != i) { g_eng_tex_filter_setting = i; changed = true; }
-              nk_layout_row_dynamic(ctx, 18, 1);
-              nk_label(ctx, "Anisotropic filter (with trilinear)", NK_TEXT_LEFT);
-              if (g_eng_tex_filter_setting < 3) nk_widget_disable_begin(ctx);
-              nk_layout_row_dynamic(ctx, 22, 5);
-              for (int i = 0; i < 5; i++) {
-                  char b[8]; if (lv[i]) snprintf(b, sizeof b, "%dx", lv[i]); else snprintf(b, sizeof b, "Off");
-                  if (nk_option_label(ctx, b, g_eng_tex_aniso_setting == lv[i]) && g_eng_tex_aniso_setting != lv[i]) { g_eng_tex_aniso_setting = lv[i]; changed = true; }
-              }
-              if (g_eng_tex_filter_setting < 3) nk_widget_disable_end(ctx); }
-            { extern int g_sprite_smooth;                       /* the effect sprites only: dust, mud, spray -- never the gauges, banners, digits or titles */
-              nk_layout_row_dynamic(ctx, 24, 1);
-              nk_bool fx = g_sprite_smooth != 0, fx0 = fx;
-              nk_checkbox_label(ctx, fx ? "Effects: dust, mud, spray smooth" : "Effects: dust, mud, spray arcade", &fx);
-              if (fx != fx0) { g_sprite_smooth = fx ? 1 : 0; changed = true; } }
-            nk_group_end(ctx);
-            }
-            if (changed) ui_controls_save();          /* display choices stick without a Save button */
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Audio ---- */
-        nk_layout_row_push(ctx, 80);
-        if (nk_menu_begin_label(ctx, "Audio", NK_TEXT_LEFT, nk_vec2(260, 200))) {
-            nk_layout_row_dynamic(ctx, 20, 1);
-            {
-                int vol = (int)(audio_hle_volume() * 100.0f + 0.5f);
-                char b[48];
-                snprintf(b, sizeof b, "Volume  %d%%", vol);
-                nk_label(ctx, b, NK_TEXT_LEFT);
-                nk_layout_row_dynamic(ctx, 22, 1);
-                if (nk_slider_int(ctx, 0, &vol, 100, 1))
-                    audio_hle_set_volume(vol / 100.0f);
-                nk_layout_row_dynamic(ctx, 20, 4);
-                if (nk_button_label(ctx, "Mute"))  audio_hle_set_volume(0.0f);
-                if (nk_button_label(ctx, "25%"))  audio_hle_set_volume(0.25f);
-                if (nk_button_label(ctx, "50%"))  audio_hle_set_volume(0.50f);
-                if (nk_button_label(ctx, "100%")) audio_hle_set_volume(1.00f);
-                nk_layout_row_dynamic(ctx, 22, 1);
-                if (nk_button_label(ctx, "Save")) ui_controls_save();
-            }
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Levels ----
-         * Start any stage directly (src/level_select.c). ADVANCED is the story
-         * mode: day N puts the story state where the machine has it after the
-         * N-1 stages before it, so the intermission that follows is that day's
-         * one. The request walks the game's own chain -- DAY screen, STAGE
-         * SELECT, intro orbit -- and presses START at the stage select. */
-        nk_layout_row_push(ctx, 80);
-        if (nk_menu_begin_label(ctx, "Levels", NK_TEXT_LEFT, nk_vec2(300, 450))) {
-            extern void level_select_request(int adv, int course);
-            extern const char *level_select_name(int adv, int course);
-            static const char *adv_lbl[4] = {
-                "Day 1  Level 1 CLIFF ROCK", "Day 2  Level 2 WIND WOODS",
-                "Day 3  Level 3 INDUSTARN",  "Day 4  FINAL STAGE" };
-            static const char *nov_lbl[3] = {
-                "Level 1 CLIFF ROCK", "Level 2 WIND WOODS", "Level 3 INDUSTARN" };
-            nk_layout_row_dynamic(ctx, 18, 1);
-            nk_label(ctx, "ADVANCED (story mode)", NK_TEXT_LEFT);
-            nk_layout_row_dynamic(ctx, 22, 1);
-            for (int c = 0; c < 4; c++)
-                if (nk_button_label(ctx, adv_lbl[c])) {
-                    level_select_request(1, c); menu_open = false; }
-            nk_layout_row_dynamic(ctx, 18, 1);
-            nk_label(ctx, "NOVICE (point attack)", NK_TEXT_LEFT);
-            nk_layout_row_dynamic(ctx, 22, 1);
-            for (int c = 0; c < 3; c++)
-                if (nk_button_label(ctx, nov_lbl[c])) {
-                    level_select_request(0, c); menu_open = false; }
-            /* The story ENDING, straight in (level_select_ending): the good
-             * one (final stage cleared), the bad one (time up), or any of
-             * the 13 phases of the cut scene / credits, to fix and compare
-             * against MAME's captures phase by phase. */
-            {   extern void level_select_ending(int cleared, int phase, int32_t total);
-                static int end_phase = 0;
-                static const char *ph_lbl[13] = {
-                    "0 fly-in", "1", "2", "3 staff roll", "4", "5", "6",
-                    "7 landing", "8 portrait", "9 BAD ending", "10", "11 re-enter", "12 END card" };
-                nk_layout_row_dynamic(ctx, 18, 1);
-                nk_label(ctx, "ENDING (cut scene + credits)", NK_TEXT_LEFT);
-                nk_layout_row_dynamic(ctx, 22, 2);
-                if (nk_button_label(ctx, "Cleared")) { level_select_ending(1, -1, 8995); menu_open = false; }
-                if (nk_button_label(ctx, "Bad (time up)")) { level_select_ending(0, -1, 8995); menu_open = false; }
-                nk_layout_row_dynamic(ctx, 22, 2);
-                end_phase = nk_combo(ctx, ph_lbl, 13, end_phase, 18, nk_vec2(160, 260));
-                if (nk_button_label(ctx, "Go to phase")) {
-                    level_select_ending(end_phase != 9, end_phase, 8995); menu_open = false; }
-            }
-            nk_layout_row_dynamic(ctx, 18, 1);
-            nk_label(ctx, "Keys: 1-3 NOVICE, 4 final stage.", NK_TEXT_LEFT);
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Maps ---- */
-        nk_layout_row_push(ctx, 80);
-        if (nk_menu_begin_label(ctx, "Maps", NK_TEXT_LEFT, nk_vec2(240, 260))) {
-            nk_layout_row_dynamic(ctx, 20, 1);
-            nk_label(ctx, "Free-look course map", NK_TEXT_LEFT);
-            for (int c = 0; c < 4; c++) {
-                char b[32]; snprintf(b, sizeof b, "Course %d", c);
-                if (nk_button_label(ctx, b)) {
-                    map_course = c; map_on = true; menu_open = false;
-                    map_yaw = 0.0f; map_pitch = 1.05f; map_zoom = 1.0f;
-                    map_cx = map_cy = map_cz = 0.0f;
-                }
-            }
-            if (nk_button_label(ctx, "Exit map view")) map_on = false;
-            nk_label(ctx, "MMB/LMB drag = orbit", NK_TEXT_LEFT);
-            nk_label(ctx, "Shift+MMB / RMB = pan", NK_TEXT_LEFT);
-            nk_label(ctx, "wheel = zoom", NK_TEXT_LEFT);
-            nk_label(ctx, "WASD/QE = fly, Shift fast", NK_TEXT_LEFT);
-            nk_label(ctx, "Ctrl = slow", NK_TEXT_LEFT);
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Controls ---- */
-        nk_layout_row_push(ctx, 90);
-        if (nk_menu_begin_label(ctx, "Controls", NK_TEXT_LEFT, nk_vec2(300, 400))) {
-            /* the game's own coin option: toggles live, Save keeps it */
-            nk_layout_row_dynamic(ctx, 22, 1);
-            { nk_bool fp = W16(0x3FF4) != 0;
-              if (nk_checkbox_label(ctx, "Free play (no coins needed)", &fp)) {
-                  W16_SET(0x3FF4, fp ? 1 : 0);
-                  g_freeplay_cfg = fp ? 1 : 0;
-              } }
-            nk_layout_row_dynamic(ctx, 20, 2);
-            for (int i = 0; i < ACT_COUNT; i++) {
-                nk_label(ctx, act_names[i], NK_TEXT_LEFT);
-                const char *k = (rebinding == i) ? "press a key..."
-                                : SDL_GetScancodeName(ui_binding[i]);
-                if (nk_button_label(ctx, (k && *k) ? k : "(none)")) rebinding = i;
-            }
-            nk_layout_row_dynamic(ctx, 22, 2);
-            if (nk_button_label(ctx, "Save")) ui_controls_save();
-            if (nk_button_label(ctx, "Defaults")) ui_controls_defaults();
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Objects ---- */
-        nk_layout_row_push(ctx, 90);
-        if (nk_menu_begin_label(ctx, "Objects", NK_TEXT_LEFT, nk_vec2(220, 110))) {
-            nk_layout_row_dynamic(ctx, 22, 1);
-            if (nk_button_label(ctx, objects_open ? "Hide object list"
-                                                  : "Show object list"))
-                objects_open = !objects_open;
-            nk_label(ctx, "Hover a row to highlight", NK_TEXT_LEFT);
-            nk_label(ctx, "it on screen; click to pin.", NK_TEXT_LEFT);
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Billboards ---- */
-        nk_layout_row_push(ctx, 100);
-        if (nk_menu_begin_label(ctx, "Billboards", NK_TEXT_LEFT, nk_vec2(240, 110))) {
-            nk_layout_row_dynamic(ctx, 22, 1);
-            if (nk_button_label(ctx, billboards_open ? "Hide billboard list"
-                                                      : "Show billboard list"))
-                billboards_open = !billboards_open;
-            nk_label(ctx, "2D sprite billboards (particle", NK_TEXT_LEFT);
-            nk_label(ctx, "effects etc), not full 3D objects.", NK_TEXT_LEFT);
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Record ----
-         * A player is the only thing that flies a real route, and the two
-         * defects this tree has lost the most time to (rows 90 and 129)
-         * both survived every headless gate because nothing automated ever
-         * went where a human goes. This writes the flight to a file the
-         * offline tools replay. */
-        nk_layout_row_push(ctx, 90);
-        if (nk_menu_begin_label(ctx, "Record", NK_TEXT_LEFT, nk_vec2(300, 160))) {
-            extern int flight_rec_active(void);
-            extern int flight_rec_frames(void);
-            extern int flight_rec_contacts(void);
-            extern int flight_rec_resets(void);
-            extern const char *flight_rec_path(void);
-            extern void flight_rec_start(void);
-            extern void flight_rec_stop(void);
-            int on = flight_rec_active();
-            nk_layout_row_dynamic(ctx, 22, 1);
-            if (nk_button_label(ctx, on ? "Stop recording" : "Start recording")) {
-                if (on) flight_rec_stop(); else flight_rec_start();
-            }
-            nk_layout_row_dynamic(ctx, 18, 1);
-            if (on) {
-                char b[256];
-                snprintf(b, sizeof b, "REC  %d frames, %d contact, %d resets",
-                         flight_rec_frames(), flight_rec_contacts(),
-                         flight_rec_resets());
-                nk_label(ctx, b, NK_TEXT_LEFT);
-                const char *p = flight_rec_path();
-                nk_label(ctx, p ? p : "", NK_TEXT_LEFT);
-                nk_label(ctx, "Fly the route, then Stop.", NK_TEXT_LEFT);
-            } else {
-                nk_label(ctx, "Records position, attitude, stick", NK_TEXT_LEFT);
-                nk_label(ctx, "and the COLLISION COLUMN per frame.", NK_TEXT_LEFT);
-                nk_label(ctx, "A frame with contact=1 is a wall.", NK_TEXT_LEFT);
-                nk_label(ctx, "Key: F9 toggles without the menu.", NK_TEXT_LEFT);
-            }
-            nk_menu_end(ctx);
-        }
-
-        /* ---- Banners ---- */
-        nk_layout_row_push(ctx, 90);
-        if (nk_menu_begin_label(ctx, "Banners", NK_TEXT_LEFT, nk_vec2(240, 110))) {
-            nk_layout_row_dynamic(ctx, 22, 1);
-            if (nk_button_label(ctx, banners_open ? "Hide banner list"
-                                                   : "Show banner list"))
-                banners_open = !banners_open;
-            nk_label(ctx, "Text-tilemap blocks (title/tutorial/", NK_TEXT_LEFT);
-            nk_label(ctx, "results text) -- spot bad tile/palette.", NK_TEXT_LEFT);
-            nk_menu_end(ctx);
-        }
-
-        nk_layout_row_end(ctx);
-        nk_menubar_end(ctx);
-    }
-    nk_end(ctx);
+    { static int done; if (!done && getenv("ENG_UI_DUMP")) { done = 1;   /* ENG_UI_DUMP=1 (tests: menu audits): every page's rows as text to the log */
+        for (int t = 0; t < P_N; t++) { const int n = o_nrows(t); fprintf(stderr, "[UIDUMP] == %s (%d rows)\n", page_names[t], n);
+            for (int r = 0; r < n; r++) { char l[160] = "", v[200] = ""; o_text(t, r, l, sizeof l, v, sizeof v); fprintf(stderr, "[UIDUMP] %s | %s | %s\n", page_names[t], l, v); } } } }
+    if (nmodes == 0) build_modes();
+    ecm_draw(ctx, win, &menu_ops, true);
 
     /* ---- THE OBJECT PICKER -------------------------------------------------
      * Every object drawn this frame, scrollable, with its quad count. Hovering

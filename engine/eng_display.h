@@ -34,15 +34,20 @@ typedef struct {
     int tex_aniso;               /* anisotropic filtering with the trilinear modes: 0 off, else 2/4/8/16 (saved as texture_aniso) */
     int fx_filter;               /* 2D effect sprites (dust, mud, spray) smoothed instead of nearest-stretched; only games that name their effect tiles (saved as effects_filter) */
     int fps;                     /* Frame rate: pictures a second, 0 = Auto (the default; engine/eng_vsync.h; the game itself always runs at 59.906 Hz) */
+    int brightness, contrast;    /* -50..+50, 0 = the board's own picture (the default); applied to the shown picture, not to headless shots */
 } eng_display_t;
 extern eng_display_t g_eng_disp;
+extern bool g_eng_disp_adjust;              /* the host applies brightness / contrast (the Display menu enables the two sliders) */
 extern bool g_eng_disp_light_gun;          /* the host: this game aims a light gun (the Display menu shows the Crosshair row) */
 
 /* Before the window exists: load cfg_path (engine/eng_cfg.c) into g_eng_disp. scale > 0 overrides the saved window size,
  * fullscreen forces fullscreen (desktop). */
+extern bool g_eng_disp_no_wide;           /* the game: no widescreen (Solvalou crops to its cabinet's main monitor): the rows hidden, kept off */
+extern bool g_eng_disp_fixed_window;     /* the host: the window is placed by a set of copies (Driver's Eyes' three screens): mode and size stay */
 extern int g_eng_disp_native_default;   /* set before eng_disp_load: no saved resolution means Native (window size) */
 void eng_disp_load(const char *cfg_path, int scale, bool fullscreen);
 /* After the window exists: the exclusive mode, a size too big for this display. */
+const char *eng_disp_guard(void);           /* every window frame: keeps or gives up a new exclusive mode; the line to show, or NULL */
 void eng_disp_attach(SDL_Window *win);
 /* The window's size for scale k (a 16:9 window with widescreen on). */
 int  eng_disp_win_w(int k);
@@ -56,6 +61,8 @@ void eng_disp_toggle_fullscreen(void);     /* F11: windowed <-> fullscreen (desk
 
 void eng_disp_set_hud_edges(int on);
 void eng_disp_cycle_gun_border(void);      /* F8 in a light-gun game: off, 1..6 %, saved as gun_border */
+void eng_disp_set_brightness(int v);        /* -50..+50, saved as brightness */
+void eng_disp_set_contrast(int v);          /* -50..+50, saved as contrast */
 void eng_disp_set_crosshair(int on);       /* saved as crosshair */
 void eng_disp_set_texfilter(int mode);     /* 0 off, 1 bilinear, 2 sharp bilinear, 3 trilinear, 4 sharp trilinear; saved as texture_filter (off | bilinear | sharp | trilinear | sharp-trilinear) */
 void eng_disp_set_texaniso(int level);     /* 0 off, else 2/4/8/16 (with the trilinear modes); saved as texture_aniso */

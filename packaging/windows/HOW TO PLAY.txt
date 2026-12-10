@@ -1,4 +1,4 @@
-PROP CYCLE, RAVE RACER, TOKYO WARS, DIRT DASH, TIME CRISIS, ACE DRIVER, CYBER COMMANDO, RIDGE RACER 2, CYBER SLED, TIME CRISIS 2, CRISIS ZONE and ANGLER KING
+PROP CYCLE, RAVE RACER, TOKYO WARS, DIRT DASH, TIME CRISIS, ACE DRIVER, CYBER COMMANDO, RIDGE RACER 2, CYBER SLED, STARBLADE, SOLVALOU, AIR COMBAT, DRIVER'S EYES, WINNING RUN, TIME CRISIS 2, CRISIS ZONE and ANGLER KING
 ==============================================================================================================================================================
 
 1. Put the MAME ROM sets into the "roms" folder (don't unzip them):
@@ -12,13 +12,23 @@ PROP CYCLE, RAVE RACER, TOKYO WARS, DIRT DASH, TIME CRISIS, ACE DRIVER, CYBER CO
      Cyber Commando  cybrcomm.zip  and  namcoc74.zip
      Ridge Racer 2   ridgera2.zip  and  namcoc74.zip
      Cyber Sled   cybsled.zip  and  namcoc67.zip  and  namcoc68.zip
+     Starblade    starblad.zip  and  namcoc67.zip  and  namcoc68.zip
+     Solvalou     solvalou.zip  and  namcoc67.zip  and  namcoc68.zip
+     Air Combat   aircomb.zip  and  namcoc67.zip  and  namcoc68.zip
+     Driver's Eyes  driveyes.zip  and  namcoc68.zip
+     Winning Run  winrun.zip  and  namcoc65.zip      (Suzuka GP: winrungp.zip, Winning Run '91: winrun91.zip)
      Time Crisis 2  timecrs2.zip
      Crisis Zone  crszone.zip
      Angler King  aking.zip
 
-2. Double-click PropCycle.exe, RaveRacer.exe, TokyoWars.exe, DirtDash.exe, ArmadilloRacing.exe, TimeCrisis.exe, AceDriver.exe, CyberCommando.exe, RidgeRacer2.exe, CyberSled.exe, TimeCrisis2.exe, CrisisZone.exe or AnglerKing.exe.
+2. Double-click PropCycle.exe, RaveRacer.exe, TokyoWars.exe, DirtDash.exe, ArmadilloRacing.exe, TimeCrisis.exe, AceDriver.exe, CyberCommando.exe, RidgeRacer2.exe, CyberSled.exe, star.exe (Starblade), sol.exe (Solvalou), airc.exe (Air Combat), driv.exe (Driver's Eyes), wrn.exe (Winning Run), wrngp.exe (Suzuka GP), wrn91.exe (Winning Run '91), TimeCrisis2.exe, CrisisZone.exe or AnglerKing.exe.
 
 That's it. The first start takes a few seconds while it unpacks the ROMs.
+Or double-click GameLauncher.exe: it lists every game by board and by genre, lets you pick the folder
+that holds your zips (F2, or Settings), plays the one you choose (Enter) and tells you when the public
+repository has news. Esc goes back, F11 switches full screen; a game pad works too.
+Driver's Eyes had three screens: "Play on three monitors.bat" starts the three of them, one on each monitor of this
+PC; "Play on one monitor.bat" puts them side by side on one monitor. driv.exe alone is the centre screen.
 Nothing needs installing. Keep the "mesa" folder beside PropCycle.exe: it is
 a software OpenGL that Prop Cycle uses only when Windows has no real graphics
 driver to offer (a virtual machine, Remote Desktop) -- slower, but it runs.
@@ -47,7 +57,7 @@ KEYS -- TOKYO WARS
   X / Z         right / left trigger    9          service
   Enter (in a battle)  view: chase -> far chase -> cockpit
   R / F         left stick forward / back   I / K   right stick forward / back (tank style, as Cyber Sled)
-  Esc           menu: Display (widescreen, window mode, resolution, frame rate ...),
+  Esc           menu: Display (widescreen, window mode, resolution, screen refresh ...),
                 Audio (volume), Controls (rebind the keys)
   F11           fullscreen              F12        screenshot
   Two joysticks: Esc -> Controls, the rows at the bottom (see TWO STICKS below).
@@ -79,6 +89,7 @@ KEYS -- ANGLER KING
   R / Left Shift (held)   reel the line in              W / S, PageUp / PageDown   the game's menu up / down
   5   insert a coin     9 service     F2 the operator's test switch     Esc menu (Subtitles: English for the Japanese captions)
   A pad: a stick aims, A casts, B / right trigger reels, the shoulders select, Back coin, R3 the menu.
+  Keep the fonts folder beside the games' programs: it is the menu's font (without it the menu uses the old small one).
   Keep aking_subtitles.txt beside AnglerKing.exe. Its settings are in aking.cfg and its records in aking_backup.nv; the log is tc2.log.
 
 KEYS -- DIRT DASH
@@ -87,7 +98,7 @@ KEYS -- DIRT DASH
   Left / Right  steer (or A / D)                     X          gas (throttle)
   Z             brake                                Q / E      shift down / up
   M             motion stop                          9          service
-  Esc           menu: Display (widescreen, window mode, resolution, frame rate ...),
+  Esc           menu: Display (widescreen, window mode, resolution, screen refresh ...),
                 Audio (volume; front speakers / road speaker mix), Controls (rebind the keys)
   F11           fullscreen                           F12        screenshot
 

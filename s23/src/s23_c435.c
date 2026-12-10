@@ -138,6 +138,10 @@ static s23_render_entry *new_entry(int type)
     e->seg = (uint8_t)(s23_c435_seg < 255 ? s23_c435_seg : 255);
     e->zoff = zoff; e->vp_prio = vp_prio;
     if (s23_game.vp_win_scene && (vp_size_x != 320 || vp_size_y != 240 || vp_offset_x || vp_offset_y)
+        && !(vp_size_x == 320 && !vp_offset_x && !vp_offset_y && vp_size_y > 0)   /* (not a full-width LETTERBOX: 500 GP's race replay under the
+                                                   * staff roll, 320x160 at a telephoto scale ~5000 -- taken for the icon window, it was redrawn
+                                                   * full view at the HUD's scale 554: a camera far away, pop-in, no black bars; the report and the
+                                                   * cabinet footage of Paul Ricard's ending) */
         && (win_first < 0 || win_cur != s23_render_cur || win_first >= l->count)) {
         win_first = l->count - 1; win_cur = s23_render_cur; }
     { static int lg = -1; if (lg < 0) { S23_SS_ENV(lg); lg = getenv("S23_VPWIN") != NULL; }   /* debug: $S23_VPWIN: each frame with entries drawn through a window */

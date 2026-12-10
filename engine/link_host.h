@@ -45,6 +45,7 @@ void link_host_gather(const char *title, SDL_Window *win,      /* start-up: wait
                       void (*screen)(const char *const *lines, int n));   /* screen: draws the waiting screen's lines (or NULL) */
 void link_host_slice(void);                                    /* every scheduler slice */
 void link_host_frame(uint32_t frame, bool headless);           /* every video frame: real-time pacing (headless), the log */
+void link_host_restart_all(void);                              /* every cabinet of the set restarts (as the Network page's Restart all) */
 void link_host_relaunch(void);                                 /* start the program again (same command line; the log continues) */
 bool link_host_take_id_reset(void);                            /* true (once): the Network page's cabinet number changed, so the game's
                                                                 * own ID is to be set to it at this start, as on a first run */
@@ -65,6 +66,7 @@ void link_timing_change(void);                                 /* ... and Left /
 enum { LINK_LIGHT_SELF, LINK_LIGHT_GOOD, LINK_LIGHT_ONEWAY, LINK_LIGHT_SILENT, LINK_LIGHT_OUT };
 typedef struct { int cabinet, kind; bool lit; } link_light;
 bool link_lights_on(void);
+void link_lights_hide(bool hide);                              /* a game's own setting: hidden whatever link.cfg says */
 enum { LINK_LIGHTS_BOTTOM_LEFT = 1, LINK_LIGHTS_BOTTOM_CENTRE, LINK_LIGHTS_BOTTOM_RIGHT, LINK_LIGHTS_TOP_LEFT, LINK_LIGHTS_TOP_CENTRE, LINK_LIGHTS_TOP_RIGHT };
 int  link_lights_pos(void);                                    /* where they are (0 = not shown) */
 int  link_lights(link_light *out);                             /* how many (0 = none to show) */

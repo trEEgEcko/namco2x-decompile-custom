@@ -16,4 +16,7 @@ foreach(f src/s23_cpu.c src/s23_mem.c src/s23_ctl.c src/s23_chips.c src/s23_scre
           src/eng/romzip.c src/eng/c352.c src/s23_c422.c src/s23_guns.c)
   list(APPEND S23_HOST_SRC ${S23_HOST_DIR}/${f})
 endforeach()
+# the menu's font (src/eng/eng_ui.c, Poppins, SIL OFL): files beside the program, not inside it -- copied into the build folder here
+# (a release carries the same fonts/ folder next to the game's program; without it the menu falls back to the classic font)
+file(COPY ${S23_HOST_DIR}/third_party/fonts DESTINATION ${CMAKE_BINARY_DIR})
 set(S23_HOST_INCLUDE ${S23_HOST_DIR}/include ${S23_HOST_DIR}/src ${S23_HOST_DIR}/src/eng)

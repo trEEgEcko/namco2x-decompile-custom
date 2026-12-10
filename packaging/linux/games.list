@@ -1,7 +1,7 @@
 # THE GAMES OF THE LINUX PACKAGES -- one line each, read by every script in packaging/linux/ and by the installed launcher
 # (namco-2x-launch, beside the binaries). Fields, separated by "|":
 #   keys     the launcher's names for it, comma-separated (the first is the main one: "namco-2x-launch KEY")
-#   folder   the game's folder in the source tree ("." = the top: Prop Cycle)
+#   folder   the game's folder in the source tree ("." = the top: Prop Cycle); a folder with tools/set.sh (winrun) builds the set named by data
 #   target   its CMake target (the built file: FOLDER/build-linux/TARGET)
 #   bin      the installed file's name (/usr/lib/namco-2x-systems/BIN): a target's name unless two games share it
 #   app      the AppImage's name (APP-x86_64.AppImage) and the Windows-style name
@@ -31,6 +31,13 @@ a2,alpinr2,alpineracer2|alpinr2|a2|a2|AlpineRacer2|alpineracer2|alpinr2|Alpine R
 af,alpines,alpinesurfer|alpines|af|af|AlpineSurfer|alpinesurfer|alpines|Alpine Surfer|alpines.zip||x|Namco's 1996 arcade snowboarding game
 aj,aquajet|aquajet|aj|aj|AquaJet|aquajet|aquajet|Aqua Jet|aquajet.zip||x|Namco's 1996 arcade jet-ski racing game
 cs,cybsled,cybersled,sled|cybsled|cs21|cs21|CyberSled|cybersled|cybsled|Cyber Sled|cybsled.zip namcoc67.zip namcoc68.zip||x|Namco's 1993 arcade hover-tank battle game
+sb,starblad,starblade|starblad|star|starblad|Starblade|starblade|starblad|Starblade|starblad.zip namcoc67.zip namcoc68.zip||x|Namco's 1991 arcade space shooting game
+sv,solvalou|solvalou|sol|solvalou|Solvalou|solvalou|solvalou|Solvalou|solvalou.zip namcoc67.zip namcoc68.zip||x|Namco's 1991 arcade 3D shooting game
+acb,aircomb,aircombat|aircomb|airc|aircomb|AirCombat|aircombat|aircomb|Air Combat|aircomb.zip namcoc67.zip namcoc68.zip||x|Namco's 1992 arcade flight combat game
+de,driveyes,driverseyes|driveyes|driv|driveyes|DriversEyes|driverseyes|driveyes|Driver's Eyes|driveyes.zip namcoc68.zip||x|Namco's 1990 arcade racing game (the centre screen; three screens: driveyes/play3.sh)
+wr,winrun,winningrun|winrun|wrn|winrun|WinningRun|winningrun|winrun|Winning Run|winrun.zip namcoc65.zip||x|Namco's 1988 arcade Formula One racing game
+wrgp,winrungp,suzukagp|winrun|wrngp|winrungp|WinningRunSuzukaGP|winningrunsuzukagp|winrungp|Winning Run Suzuka Grand Prix|winrungp.zip namcoc65.zip||x|Namco's 1989 arcade Formula One racing game
+wr91,winrun91,winningrun91|winrun|wrn91|winrun91|WinningRun91|winningrun91|winrun91|Winning Run '91|winrun91.zip namcoc65.zip||x|Namco's 1991 arcade Formula One racing game
 rapid,rapidrvr,rapidriver|rapidrvr|rapidrvr|rapidrvr|RapidRiver|rapidriver|rapidrvr|Rapid River|rapidrvr.zip namco_asca1.zip||w|Namco's 1997 arcade rafting game
 ff,finfurl,finalfurlong|finfurl|finfurl|finfurl|FinalFurlong|finalfurlong|finfurl|Final Furlong|finfurl.zip namco_asca1.zip||w|Namco's 1997 arcade horse racing game
 gunmen,gunwars,gunmenwars|gunwars|gunwars|gunwars|GunmenWars|gunmenwars|gunwars|Gunmen Wars|gunwars.zip namco_asca5.zip|gunwarsj.zip gunwarsa.zip|w|Namco's 1998 arcade shooting game

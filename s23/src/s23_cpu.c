@@ -221,6 +221,7 @@ void s23_irq_set(int src, int on)
     irq_apply();
     if (s23_game.irq_prompt && (irq_lines & ~was) && rr_budget > 0) { granted -= rr_budget; rr_budget = 0; }   /* end the slice here: the next poll takes it */
 }
+uint32_t s23_cpu_status(void) { return (uint32_t)RG8(S23_R_STATUS); }   /* (debug: the link log) */
 int s23_irq_is(int src) { return (irq_on >> src & 1) != 0; }
 uint32_t s23_irq_sources(void) { return irq_on; }
 /* a snapshot's lines, as MAME's Cause shows them: each pin to the FIRST source wired to it (on System 23 IP3 = the C361, not the sub-CPU) */

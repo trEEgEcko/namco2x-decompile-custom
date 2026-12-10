@@ -322,6 +322,12 @@ static int frame_mixer_flags, frame_bg_palbase, frame_text_palbase;
  * dots and the mirror's frame are polygons in the full-frame viewport at priority band 0 (the mirror's own picture is a sub-window
  * viewport). */
 static const eng_hud_mark hud_marks[] = { { 22, 2, 0xF0C0 }, { 22, 3, 0xF0C1 }, { 22, 2, 0x40D2 }, { 22, 3, 0x40D3 } };
+static int game_hud_quad(const geo_quad *q)             /* rr_game_t.hud_codes: a full-frame model the band / depth rules miss */
+{
+    if (q->direct || !eng_clip_full(q->clip)) return 0;
+    for (int i = 0; i < g_rr_game->n_hud_codes; i++) if (q->pick_code == g_rr_game->hud_codes[i]) return 1;
+    return 0;
+}
 static bool hud_on;
 
 static int seam_by_quad;
@@ -339,6 +345,8 @@ void rr_gl_prepare(bool slave_active)
     {
         static int hold, n = -1; static eng_hud_mark game_marks[32]; const eng_hud_mark *m = hud_marks;
         if (n < 0) {                                    /* a game's own marks (rr_game_t.hud_marks), else Rave Racer's */
+            if (g_rr_game->n_hud_codes) g_eng_hud_quad_is_hud = game_hud_quad;
+            if (g_rr_game->n_hud_push) eng_hud_set_text_push(g_rr_game->hud_push, g_rr_game->n_hud_push);
             n = (int)(sizeof hud_marks / sizeof *hud_marks);
             if (g_rr_game->hud_marks && g_rr_game->n_hud_marks > 0) {
                 n = g_rr_game->n_hud_marks < 32 ? g_rr_game->n_hud_marks : 32;
@@ -347,6 +355,13 @@ void rr_gl_prepare(bool slave_active)
         }
         if (g_rr_game->hud_marks && g_rr_game->n_hud_marks > 0) m = game_marks;
         hud_on = eng_hud_marks_up(g_rr.text, m, n, &hold);
+        { static int td = -1; static long tf[64]; static int ntf;              /* RR_TEXTDUMP=f1,f2,...: the text layer's cells at those frames (tests: HUD marks) */
+          if (td < 0) { td = 0; const char *e = getenv("RR_TEXTDUMP"); if (e) { td = 1; while (*e && ntf < 64) { tf[ntf++] = strtol(e, (char **)&e, 10); if (*e == ',') e++; else break; } } }
+          if (td) for (int k = 0; k < ntf; k++) if ((long)g_eng_frame == tf[k]) {
+              fprintf(stderr, "[TEXT] f%ld hud %d:", tf[k], hud_on);
+              for (int r = 0; r < 30; r++) for (int c = 0; c < 64; c++) { const uint16_t w = (uint16_t)(g_rr.text[(r * 64 + c) * 2] << 8 | g_rr.text[(r * 64 + c) * 2 + 1]);
+                  if (w) fprintf(stderr, " %d,%d,%04X", r, c, w); }
+              fputc('\n', stderr); } }
     }
     /* update_mixer (System 22), latched with the frame */
     frame_mixer_flags  = mixer_b(0x00) << 8 | mixer_b(0x01);
@@ -478,6 +493,9 @@ void rr_gl_draw(int vw, int vh)
     dc.write_prio_alpha = 1;
     { static int tc = -1; if (tc < 0) { const char *e = getenv("RR_TEXEL_CENTRE"); tc = e ? atoi(e) : 1; }
       dc.texel_centre = tc; }
+    { static float cf = -1.f; if (cf < 0.f) { const char *e = getenv("RR_CRACK"); if (!e) e = getenv("ENG_CRACK");    /* (rr_game.h) */
+          cf = e ? (float)atof(e) : g_rr_game->crack_fill > 0.f ? g_rr_game->crack_fill : g_rr_game->crack_fill < 0.f ? 0.f : 0.75f; }
+      dc.crack_fill = cf; }
     { static int ef = -2, ea = -2;                                         /* the 3D texture filter: 0 off (the board's NEAREST), 1 bilinear, 2 sharp bilinear, 3 trilinear, 4 sharp trilinear */
       if (ef == -2) { const char *e = getenv("ENG_TEX_FILTER"); ef = e && *e ? atoi(e) : -1; if (ef > 4) ef = 4; }
       if (ea == -2) { const char *e = getenv("ENG_TEX_ANISO"); ea = e && *e ? atoi(e) : -1; }
@@ -501,8 +519,9 @@ void rr_gl_draw(int vw, int vh)
           int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
           for (int k = 0; k < qbuf[i].nrv; k++) { int x = qbuf[i].rv[k].sx16 >> 4, y = qbuf[i].rv[k].sy16 >> 4;
               if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-          fprintf(stderr, "[QL] %d pick %d direct %d bank %d cmode %d pal %02X x %d..%d y %d..%d uv %d..%d %d..%d z %06X\n", i, qbuf[i].pick_code, qbuf[i].direct,
-                  qbuf[i].texbank, qbuf[i].cmode, (qbuf[i].color >> 8) & 0x7F, x0, x1, y0, y1, qbuf[i].uvbox[0], qbuf[i].uvbox[1], qbuf[i].uvbox[2], qbuf[i].uvbox[3], qbuf[i].zsort & 0xFFFFFF);
+          fprintf(stderr, "[QL] %d pick %d direct %d bank %d cmode %d pal %02X x %d..%d y %d..%d uv %d..%d %d..%d z %06X clip %d..%d %d..%d sub16 %d,%d\n", i, qbuf[i].pick_code, qbuf[i].direct,
+                  qbuf[i].texbank, qbuf[i].cmode, (qbuf[i].color >> 8) & 0x7F, x0, x1, y0, y1, qbuf[i].uvbox[0], qbuf[i].uvbox[1], qbuf[i].uvbox[2], qbuf[i].uvbox[3], qbuf[i].zsort & 0xFFFFFF,
+                  (int)qbuf[i].clip[0], (int)qbuf[i].clip[1], (int)qbuf[i].clip[2], (int)qbuf[i].clip[3], qbuf[i].nrv ? qbuf[i].rv[0].sx16 : 0, qbuf[i].nrv ? qbuf[i].rv[0].sy16 : 0);
       } }
     for (int i = 0; i < qn; i++) {
         if (seamtest) {                                   /* RR_SEAMSKIP=<code>[-<hi>],...: leave the backdrop out, or it covers every crack */

@@ -1,16 +1,15 @@
 /* TIME CRISIS 2'S OWN COPY of namco-2x-systems engine/eng_ui.h (copied 2026-10-05). TC2 is independent of the System 22 project: change it here. */
 /*
- * eng_ui.h -- the menu bar every game's Escape menu is (engine/eng_ui.c): Nuklear, as in Prop Cycle.
+ * eng_ui.h -- every game's menu (src/eng/eng_ui.c): Nuklear. namco2x-experimental: a CONSOLE-STYLE screen over the paused game.
  *
- * A bar across the top of the window with one title per page, the chosen page dropping down under its title, one row per setting:
- *   File     Resume / Restart / Exit
- *   Display  Widescreen, Window mode, Window size, Resolution (a row AND a list), Aspect ratio, Scaling   (engine/eng_display.c)
- *   Audio    Volume (a slider, Mute / 25 / 50 / 100)
- *   ...      the game's own pages (Tokyo Wars: Controls), added with eng_ui_add_page()
- * It works from the mouse, the KEYBOARD or a PAD (a popup bar needs a click to open, so this is a tabbed strip instead):
- *   Up/Down move between rows (above the first row: the title strip)     Left/Right change the value (on the strip: page)
- *   Enter/Space select / toggle / step      Tab, PgUp/PgDn, pad LB/RB switch page      Esc (pad B / Start / R3) close
- * The game pauses while the menu is open (the host stops feeding the emulation) and gets no keys.
+ * The pages down the left (the categories: Game, Display, Audio, then the game's own -- Controls, Options...), the chosen page's
+ * rows on the right (label, value between arrows; volumes and levels as bars), the page's notes under them, the buttons at the
+ * bottom (a pad's or the keyboard's, whichever was used last). Laid out for 1280 x 720 and scaled to the window (4K = 3x), with
+ * its own font (Poppins: fonts/ beside the program, from s23/third_party/fonts; without it, the classic font).
+ *   pad    D-pad / left stick move (held: repeat), A select, B back (on the categories: close), LB / RB category, R3 / Start close
+ *   keys   arrows, Enter / Space select, Backspace back, Esc close, Tab / PgUp / PgDn category
+ *   mouse  click a category or a row (the arrows step a value, a volume bar can be dragged), the wheel scrolls
+ * Game > Restart and Exit ask first. The game pauses while the menu is open (the host stops feeding the emulation) and gets no keys.
  * Every change goes through eng_display / eng_cfg, so it is applied at once and saved.
  *
  * One translation unit defines Nuklear's implementation (third_party/nuklear.h is the tree's one copy): a binary links either

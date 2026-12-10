@@ -72,12 +72,13 @@ static inline const char *eng_vsync_mode(const eng_vsync *v)
 }
 
 /* the label of a choice, for the menus */
-static inline const char *eng_vsync_rate_name(int fps)
+static inline const char *eng_vsync_rate_name(int fps)     /* (Display > Screen refresh: pictures sent, not frames made -- the game makes 60) */
 {
     static char b[48];
-    if (fps == 0) return "Auto (default: the display's rate)";
-    if (fps == ENG_VSYNC_60) return "60 fps (one per game frame)";
-    snprintf(b, sizeof b, "%d fps", fps); return b;
+    if (fps == 0) return "Auto (the monitor's refresh)";
+    if (fps == ENG_VSYNC_60) return "60 Hz (each frame once)";
+    if (fps == 24) return "24 Hz (frames skipped, 3:2)";
+    snprintf(b, sizeof b, fps > ENG_VSYNC_60 ? "%d Hz (frames shown again)" : "%d Hz (frames skipped)", fps); return b;
 }
 /* the next choice after fps in direction d (+1 / -1), cycling */
 static inline int eng_vsync_rate_step(int fps, int d)

@@ -20,7 +20,7 @@ typedef struct { const char *name; uint32_t entry; const char *help; } rr_debug_
  * RR_CAM_SAVED = the word as it was when an extra view started). cam_allowed: the extra view only while it says so (the race),
  * the original's words put back outside it. */
 typedef struct { uint32_t addr, val; } rr_cam_word_t;
-typedef struct { const char *name; int n; rr_cam_word_t w[4]; } rr_cam_t;
+typedef struct { const char *name; int n; rr_cam_word_t w[8]; } rr_cam_t;
 #define RR_CAM_SAVED 0xFFFFFFFFu
 #define DEBUG_DSW_LEAVE 0xFFFFFFFFu
 
@@ -76,9 +76,17 @@ typedef struct {
      * textured polygons. Each entry {texture bank, u0, u1, v0, v1} (inclusive) names the texture region of such an effect; a quad whose
      * whole UV box lies inside one is sampled bilinearly when the option is on (rr_gl.c). NULL = no such effects (the row is hidden). */
     const uint16_t (*fx_tex)[5]; int n_fx_tex;
+    /* CRACK FILL above 640x480 (engine/quad_gl.h eng_draw_cfg.crack_fill): the 3D polygons' edges moved out by this many render pixels,
+     * closing the hairline gaps between separately transformed neighbours (Rave Racer: a thin line of sky across the road from 1440p).
+     * 0 = the default, 0.75 (every System 22 game); < 0 = off. RR_CRACK=<px> (or ENG_CRACK) overrides it for a run (tests; 0 = off) */
+    float crack_fill;
     /* WIDESCREEN HUD: text cells {row, col, tile} that hold that tile only while the race HUD is up (any one showing = up); the HUD
      * then moves to the picture's sides (engine/hud_edges.h). NULL = Rave Racer's gear-ladder marks (rr_gl.c). */
     const uint16_t (*hud_marks)[3]; int n_hud_marks;
+    /* ...and the HUD pieces the engine's rules miss: full-frame polygons of these point-ROM models (pick codes) go with the HUD (Ridge Racer:
+     * the map, the tacho needle), and text pieces wholly inside these {x0, y0, x1, y1, dir} rectangles go to side dir (hud_edges.h push zones) */
+    const uint16_t *hud_codes; int n_hud_codes;
+    const int (*hud_push)[5]; int n_hud_push;
     /* FORCE FEEDBACK FOR A CABINET WITHOUT A WHEEL MOTOR (Ridge Racer 1/2: MAME copies no drive byte for them): the force, -1..1
      * (negative pushes toward the wheel's higher A-D side, eng_ffb.h's sign), built from the game's state once per host frame.
      * NULL = play the motor byte the game leaves for the I/O board (every other game). */
@@ -136,6 +144,9 @@ typedef struct {
     /* A JUMP TO AN ODD ADDRESS (our fork): the 68020 takes an address error, and when its vector is the reset's (all of Victory Lap's
      * vectors are 0x47C) the board starts again. 1 = do as the board: a window restarts the program (rr_main.c odd_jump); 0 = stop. */
     bool odd_jump_restart;
+    /* ONE CABINET (our fork): the original was never linked (Ridge Racer: no C139 link play, no LAN) -- link.cfg is ignored, the menu
+     * has no Network / Online pages and nothing connects. false = the link and online play as Rave Racer's. */
+    bool no_link;
 } rr_game_t;
 
 extern const rr_game_t *g_rr_game;

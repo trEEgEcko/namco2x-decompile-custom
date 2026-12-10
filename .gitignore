@@ -308,3 +308,70 @@ __pycache__/
 /release/
 build-linux/
 build-linux.log
+
+# Starblade (starblad/): game files, the translation's working files, test output
+/starblad/extracted/
+/starblad/gen/
+/starblad/build/
+/starblad/run*/
+/starblad/*.bin
+/starblad/*.pcode
+/starblad/*.log
+/starblad/*.nv
+/starblad/*.cfg
+/starblad/*.rec
+/starblad/*.wav
+/starblad/*.png
+
+# Driver's Eyes (driveyes/): game files, the translation's working files, test output
+/driveyes/extracted/
+/driveyes/gen/
+/driveyes/build/
+/driveyes/run*/
+/driveyes/*.bin
+/driveyes/*.pcode
+/driveyes/*.log
+/driveyes/*.nv
+/driveyes/*.cfg
+/driveyes/*.rec
+
+# Winning Run (winrun/): game files, the translation's working files, test output
+/winrun/extracted/
+/winrun/gen/
+/winrun/build/
+/winrun/build-*/
+/winrun/work/
+/winrun/run*/
+/winrun/lk/
+/winrun/*.bin
+/winrun/*.pcode
+/winrun/*.log
+/winrun/*.nv
+/winrun/*.cfg
+/winrun/*.rec
+
+# Solvalou (solvalou/): game files, the translation's working files, test output
+/solvalou/extracted/
+/solvalou/gen/
+/solvalou/build/
+/solvalou/run*/
+/solvalou/*.bin
+/solvalou/*.pcode
+/solvalou/*.log
+/solvalou/*.nv
+/solvalou/*.cfg
+
+# Air Combat (aircomb/): game files, the translation's working files, test output
+/aircomb/extracted/
+/aircomb/gen/
+/aircomb/build/
+/aircomb/run*/
+/aircomb/*.bin
+/aircomb/*.pcode
+/aircomb/*.log
+/aircomb/*.nv
+/aircomb/*.cfg
+
+# The game launcher (launcher/)
+/launcher/build/
+/launcher/build-*/

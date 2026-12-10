@@ -1622,7 +1622,7 @@ static void rigview_orbit(geo_view *gv, int code)
 }
 
 /* ---- PAUSE CAMERA ---------------------------------------------------------
- * While the game is paused (P, or Start on a pad in gameplay) the player can
+ * While the game is paused (P) the player can
  * orbit and zoom around the rider; unpausing snaps back to the game's own view
  * (main.c resets these). The same rigid view-space rotation as rigview_orbit,
  * but applied to the WHOLE WORLD viewport so the scene turns with the rider:
@@ -2054,7 +2054,19 @@ static void geohw_flush(void)
         uint32_t qz = (qi < geohw_nbuf)
                       ? (uint32_t)(geohw_buf[qi].zsort & 0xFFFFFF) : 0;
         uint32_t sz = (si < ni) ? items[si].z : 0;
-        if (si < ni && (qi >= geohw_nbuf || sz >= qz))
+        /* AT EQUAL Z THE POLYGON GOES FIRST and the sprite is painted over it.
+         * MAME's new_scenenode PREPENDS a leaf to a key that already has one and
+         * render_scene_nodes walks a key's leaves head to tail; draw_sprites
+         * queues before draw_polygons, so at a tie the polygons come out first.
+         * The gameplay POINT gauge depends on it: the ROM (0x00E37E) emits FIVE
+         * score drums, and the leftmost one (x 420..450) sits at exactly the
+         * z of the plate's "POINT" label sprite (0xA0949B, tile 141), which on
+         * the board covers it -- the cabinet shows four drums. With `>=` the
+         * drum drew last and hid the label. PROPCYCL_SPR_TIE_LEGACY=1 restores
+         * it for A/B. */
+        static int tie_legacy = -1;
+        if (tie_legacy < 0) { const char *e = getenv("PROPCYCL_SPR_TIE_LEGACY"); tie_legacy = (e && *e && *e != '0'); }
+        if (si < ni && (qi >= geohw_nbuf || sz > qz || (tie_legacy && sz == qz)))
             { eng_draw_end(); geohw_draw_sprite_item(sst, &items[si++]); eng_draw_resume(); }   /* sprites draw with their own state: suspend the quad batch like ss22 does */
         else
             geohw_draw_one(&geohw_buf[qi++]);
@@ -2264,6 +2276,8 @@ static void geohw_draw_one(const geo_quad *q)
     cfg.fog_quad = pc_fog_quad;
     cfg.fade_rgb = geohw_fade_rgb;
     cfg.nofilter_quad = pc_nofilter_quad;
+    { static float cf = -1.f; if (cf < 0.f) { const char *e = getenv("ENG_CRACK"); cf = e ? (float)atof(e) : 0.75f; }   /* the hairline seams above 640x480 (engine/quad_gl.h; ENG_CRACK=<px>, 0 = off) */
+      cfg.crack_fill = g_seamtest ? 0.f : cf; }
     { static int tc = -1; if (tc < 0) { const char *e = getenv("PROPCYCL_TEXEL_CENTRE"); tc = e ? atoi(e) : 1; }
       cfg.texel_centre = tc; }
     eng_draw_quad(q, &cfg);
@@ -3383,6 +3397,12 @@ static void render_object_hw_rot(int code, float px, float py, float pz,
                         g_geo_stats.rej_behind - b0,
                         g_geo_stats.rej_cull   - c0,
                         g_geo_stats.part_clip  - k0); }
+      { static long m0 = -2, m1; if (m0 == -2) { m0 = -1; const char *e = getenv("PROPCYCL_MODELLOG_FRAMES"); if (e) sscanf(e, "%ld:%ld", &m0, &m1); }
+        if (m0 >= 0 && (long)g_sys.frame_count >= m0 && (long)g_sys.frame_count < m1)   /* PROPCYCL_MODELLOG_FRAMES=a:b: every model drawn in those frames (tests) */
+          { extern int g_cmd_word, g_cmd_mode;
+            fprintf(stderr, "[MDL] f%u code %d at %.0f %.0f %.0f rot %d quads %d mode %04X word %d\n", (unsigned)g_sys.frame_count, code, px, py, pz, rot != NULL,
+                    g_geo_stats.emitted - e0, g_cmd_mode, g_cmd_word);
+            if (code >= 0x1000) { fprintf(stderr, "[MDLW]"); for (int k = g_cmd_word - 13; k < g_cmd_word + 26; k++) fprintf(stderr, "%s%d", k == g_cmd_word ? " [" : " ", (int)cmdram_read32(k)); fputc('\n', stderr); } } }
       g_bbox_cur = -1;
       static int pd = 0;
       if (pd < 8) { pd++;
@@ -4360,7 +4380,24 @@ static void process_pdp_commands(void) {
                     { extern int g_raw_objshift;
                       int32_t sh = cmdram_read32(index + 2);
                       g_obj_shift = g_raw_objshift ? sh : (int32_t)(sh & 0x3FFFF); }
-                    index += 4;
+                    /* MORE THAN ONE SUB-OP. The record is `0x8010` and then (op, value) pairs up to the -1, not always the one
+                     * `3, <shift>`: the story's clouds drifting past the cliff (game_story.c story_cloud_ring, ROM 0x0304BC) write
+                     * `0x8010, 3, 0x7000, 2, <n>, -1` and then the cloud (model 0x38A) as an 11-word entry. Read as the 4-word
+                     * form, the `2` was taken for the terminator and the walk went one pair off: `<n>, -1, 0x38A, x ...` became
+                     * an entry of model 49 / 57 / 61 at (-1, 906, x) and the cloud's own trailing words a junk model 0x4000 drawn
+                     * with junk angles -- the brown wedge and the orange column that flickered by the village as it went afloat.
+                     * The pairs after the first are consumed (op 2's value is not used: what it sets is not known yet). */
+                    int k = index + 3, nops = 1;
+                    while (k < max_words && nops < 8) {
+                        const int32_t op = cmdram_read32(k);
+                        if (op == -1) { k++; break; }
+                        if (op < 0 || op >= 0x8000) break;                   /* not a sub-op: leave it to the walk */
+                        if (op == 0) { k++; nops++; continue; }              /* (the no-argument sub-op of `0x8010, 0, -1`) */
+                        if (op == 3) { extern int g_raw_objshift; const int32_t sh = cmdram_read32(k + 1);
+                                       g_obj_shift = g_raw_objshift ? sh : (int32_t)(sh & 0x3FFFF); }
+                        k += 2; nops++;
+                    }
+                    index = k;
                 }
                 cmds_found++;
                 break;

@@ -8,7 +8,7 @@
 # comes with Windows and the GPU driver), an empty roms/ folder and
 # HOW TO PLAY.txt -- plus windows-release.zip.
 # On Windows: put the MAME ROM sets in roms/ (propcycl.zip for Prop Cycle;
-# raverace.zip + namcoc74.zip for Rave Racer; tokyowar.zip for Tokyo Wars; dirtdash.zip for Dirt Dash; adillor.zip for Armadillo Racing; timecris.zip for Time Crisis; acedrive.zip + namcoc74.zip for Ace Driver; cybrcomm.zip + namcoc74.zip for Cyber Commando; ridgera2.zip + namcoc74.zip for Ridge Racer 2; cybsled.zip + namcoc67.zip + namcoc68.zip for Cyber Sled) and
+# raverace.zip + namcoc74.zip for Rave Racer; tokyowar.zip for Tokyo Wars; dirtdash.zip for Dirt Dash; adillor.zip for Armadillo Racing; timecris.zip for Time Crisis; acedrive.zip + namcoc74.zip for Ace Driver; cybrcomm.zip + namcoc74.zip for Cyber Commando; ridgera2.zip + namcoc74.zip for Ridge Racer 2; cybsled.zip + namcoc67.zip + namcoc68.zip for Cyber Sled; starblad.zip / solvalou.zip / aircomb.zip + namcoc67.zip + namcoc68.zip for Starblade, Solvalou, Air Combat; driveyes.zip + namcoc68.zip for Driver's Eyes; winrun.zip / winrungp.zip / winrun91.zip + namcoc65.zip for the Winning Runs) and
 # double-click the game. The
 # first start unpacks the ROMs into extracted/ beside it.
 #
@@ -124,6 +124,29 @@ cmake --build build-win/r2 --target r2 -j1
 cmake -S cybsled -B build-win/cs -DCMAKE_TOOLCHAIN_FILE="$TOP/build-win/toolchain.cmake" \
       -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build-win/cs --target cs21 -j1
+# The System 21 games from LuKa-86's fork (in the package under their own short names, as built: star.exe, sol.exe, airc.exe, driv.exe,
+# wrn.exe, wrngp.exe, wrn91.exe) (starblad, solvalou, aircomb, driveyes, winrun: three sets): their 68000 programs are
+# translated with Ghidra (each folder's build.sh / tools/import.sh) and never come with the tree, so a game whose gen/ is not there
+# yet is left out of the package (its DSP, sound and I/O programs are translated from its extracted/ here, as Cyber Sled's)
+S21_EXES=()
+s21_win() {   # folder, build folder, the program's name in the package, its gen folder, its program (star.exe ...), cmake options
+    local f=$1 b=$2 exe=$3 g=$4 t=$5; shift 5
+    if ! ls "$g"/*lifted*.c >/dev/null 2>&1; then echo "(left out: $exe -- $g has no translated program yet: run $f/build.sh once)"; return 0; fi
+    cmake -S "$f" -B "build-win/$b" -DCMAKE_TOOLCHAIN_FILE="$TOP/build-win/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release "$@" >/dev/null
+    cmake --build "build-win/$b" --target $t -j1
+    S21_EXES+=("$b/$t.exe|$exe")
+}
+s21_win starblad sb Starblade.exe starblad/gen star
+s21_win solvalou sv Solvalou.exe solvalou/gen sol
+s21_win aircomb acb AirCombat.exe aircomb/gen airc
+s21_win driveyes de DriversEyes.exe driveyes/gen driv
+s21_win winrun wr WinningRun.exe winrun/gen/winrun wrn -DWR_SET=winrun
+s21_win winrun wg WinningRunGP.exe winrun/gen/winrungp wrngp -DWR_SET=winrungp
+s21_win winrun w9 WinningRun91.exe winrun/gen/winrun91 wrn91 -DWR_SET=winrun91
+# The game launcher (launcher/): picks the game and the ROM folder, and says when the public repository has news
+cmake -S launcher -B build-win/gl -DCMAKE_TOOLCHAIN_FILE="$TOP/build-win/toolchain.cmake" \
+      -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build build-win/gl -j"${JOBS:-$(nproc)}"
 
 # --- package: windows-release/ ---------------------------------------------------
 # Everything Windows needs, in one folder. The instructions and the roms/
@@ -143,14 +166,22 @@ cp build-win/ad/ad.exe "$REL/AceDriver.exe"
 cp build-win/cc/cc.exe "$REL/CyberCommando.exe"
 cp build-win/r2/r2.exe "$REL/RidgeRacer2.exe"
 cp build-win/cs/cs21.exe "$REL/CyberSled.exe"
+S21_NAMES=()
+for e in "${S21_EXES[@]}"; do cp "build-win/${e%%|*}" "$REL/${e#*|}"; S21_NAMES+=("${e#*|}"); done
+[ -f "$REL/driv.exe" ] && cp driveyes/*.bat "$REL/"     # Driver's Eyes' three screens: three linked copies (driveyes/README.md)
+mkdir -p "$REL/fonts" && cp "$TOP/third_party/fonts/"* "$REL/fonts/"      # the menu's font (engine/eng_console.h), beside the programs
+cp build-win/gl/GameLauncher.exe "$REL/GameLauncher.exe"
+mkdir -p "$REL/logos" && cp "$TOP/launcher/logos/"*.png "$REL/logos/"    # the launcher's title logos
 mkdir -p "$REL/mesa"
 cp "$MESA/opengl32.dll" "$MESA/libgallium_wgl.dll" "$REL/mesa/"
 x86_64-w64-mingw32-strip "$REL/PropCycle.exe" "$REL/RaveRacer.exe" "$REL/TokyoWars.exe" "$REL/DirtDash.exe" "$REL/ArmadilloRacing.exe" "$REL/TimeCrisis.exe" "$REL/AceDriver.exe" "$REL/CyberCommando.exe" "$REL/RidgeRacer2.exe" "$REL/CyberSled.exe"
+for e in "${S21_NAMES[@]}"; do x86_64-w64-mingw32-strip "$REL/$e"; done
+x86_64-w64-mingw32-strip "$REL/GameLauncher.exe"
 # the .exe must need nothing beside it: every DLL it imports must ship with Windows
 # (OPENGL32.dll does -- it hands over to the installed GPU driver and is never bundled)
-for exe in PropCycle.exe RaveRacer.exe TokyoWars.exe DirtDash.exe ArmadilloRacing.exe TimeCrisis.exe AceDriver.exe CyberCommando.exe RidgeRacer2.exe CyberSled.exe; do
+for exe in PropCycle.exe RaveRacer.exe TokyoWars.exe DirtDash.exe ArmadilloRacing.exe TimeCrisis.exe AceDriver.exe CyberCommando.exe RidgeRacer2.exe CyberSled.exe GameLauncher.exe "${S21_NAMES[@]}"; do
     bad=$(x86_64-w64-mingw32-objdump -p "$REL/$exe" | awk '/DLL Name/ {print $3}' |
-          grep -viE '^(kernel32|user32|gdi32|opengl32|advapi32|shell32|ole32|oleaut32|imm32|setupapi|version|winmm|dinput8|ws2_32|api-ms-win-crt-.*)\.dll$' || true)
+          grep -viE '^(kernel32|user32|gdi32|opengl32|advapi32|shell32|ole32|oleaut32|imm32|setupapi|version|winmm|dinput8|ws2_32|winhttp|comdlg32|msvcrt|api-ms-win-crt-.*)\.dll$' || true)
     [ -z "$bad" ] || { echo "$exe needs DLLs Windows does not ship: $bad"; exit 1; }
 done
 (cd "$TOP" && python3 -c "import shutil; shutil.make_archive('windows-release', 'zip', '.', 'windows-release')")

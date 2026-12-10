@@ -454,6 +454,7 @@ const s23_game_t s23_game = {
     .over_text = gp_over_text, .over_text_entry = gp_over_text_entry,                    /* the ranking's circuit picture */
     .direct_cmode1_over_text = 1,                 /* the title's (c) line, namco logo and CREDIT over the checkered band (s23_game.h) */
     .direct_key_pal = 0x7C00, .direct_key_pen = { 0x5E, 0x5F },   /* ... with no black / navy box round them, nor round the race's TOP5 names (s23_game.h) */
+    .direct_key_pal2 = 0x7800, .direct_key_pen2 = { 0xD0, 0xD0 },   /* ... nor round the staff roll's names over the ending's replay (s23_game.h) */
     .shadow_once = gp_shadow_once,                /* one even shadow under each rider */
     .vp_win_scene = 64,                           /* the scene sent into the Solo / ADVICE icon window: full view (s23_game.h) */
     .direct_uv_edge = 1,                          /* the title's (c) line and logo without the next texel along their edges (s23_game.h) */

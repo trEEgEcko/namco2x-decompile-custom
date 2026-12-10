@@ -51,6 +51,7 @@ static void rr_fatal(int code, const char *why)
 }
 
 bool (*rr_trap_hook)(uint32_t at, uint32_t target, const char *what);   /* our fork: a host that can handle it (true: not a trap) */
+void (*rr_crash_hook)(void);                         /* the first trap of a run, after crash.log: a host keeps its evidence (Starblade: crash.rec) */
 void rr_trap(uint32_t at, uint32_t target, const char *what)
 {
     if (rr_trap_hook && rr_trap_hook(at, target, what)) return;
@@ -66,6 +67,11 @@ void rr_trap(uint32_t at, uint32_t target, const char *what)
 #else
         fprintf(stderr, "[TRAP] f%u at 0x%06X -> 0x%08X: %s\n", rr_frame, at, target, what);
 #endif
+        if (rr_n_traps == 1) {                       /* kept across restarts (the log is not): what a player's crash was */
+            FILE *c = fopen("crash.log", "a");
+            if (c) { fprintf(c, "[TRAP] f%u at 0x%06X -> 0x%08X: %s\n", rr_frame, at, target, what); fclose(c); }
+            if (rr_crash_hook) rr_crash_hook();
+        }
     }
     if (rr_n_traps == 40) fprintf(stderr, "[TRAP] (further traps counted, not printed)\n");
 }

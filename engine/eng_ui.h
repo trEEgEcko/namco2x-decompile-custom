@@ -1,14 +1,11 @@
 /*
- * eng_ui.h -- the menu bar every game's Escape menu is (engine/eng_ui.c): Nuklear, as in Prop Cycle.
- *
- * A bar across the top of the window with one title per page, the chosen page dropping down under its title, one row per setting:
- *   File     Resume / Restart / Exit
- *   Display  Widescreen, Window mode, Window size, Resolution (a row AND a list), Aspect ratio, Scaling   (engine/eng_display.c)
- *   Audio    Volume (a slider, Mute / 25 / 50 / 100)
- *   ...      the game's own pages (Tokyo Wars: Controls), added with eng_ui_add_page()
- * It works from the mouse, the KEYBOARD or a PAD (a popup bar needs a click to open, so this is a tabbed strip instead):
- *   Up/Down move between rows (above the first row: the title strip)     Left/Right change the value (on the strip: page)
- *   Enter/Space select / toggle / step      Tab, PgUp/PgDn, pad LB/RB switch page      Esc (pad B / Start / R3) close
+ * eng_ui.h -- every engine game's Escape menu (engine/eng_ui.c): Nuklear. namco2x-experimental: the CONSOLE-STYLE screen of
+ * engine/eng_console.h over the paused game -- the pages as categories down the left (Game: Resume / Restart / Exit; Display;
+ * Audio: Volume and the game's speakers as bars; then the game's own, added with eng_ui_add_page()), the chosen page's rows on the
+ * right, its notes under them, the button hints at the bottom. Scaled to the window, in Poppins (fonts/ beside the program).
+ *   pad    D-pad / left stick move (held: repeat), A select, B back (on the categories: close), LB / RB category, R3 / Start close
+ *   keys   arrows, Enter / Space select, Backspace back, Esc close, Tab / PgUp / PgDn category
+ *   mouse  click a category or a row (the arrows step a value, a bar can be dragged), the wheel scrolls
  * The game pauses while the menu is open (the host stops feeding the emulation) and gets no keys.
  * Every change goes through eng_display / eng_cfg, so it is applied at once and saved.
  *
@@ -50,6 +47,12 @@ void eng_ui_set_mixer(const eng_ui_mixer *m);
 bool eng_ui_is_open(void);
 void eng_ui_set_open(bool on);
 bool eng_ui_quit_requested(void);                        /* File > Exit */
+/* System 21: Display > 3D frame rate, the row under Screen refresh -- Arcade (the board's own 3D rate: it draws a new picture only
+ * every 2nd-4th frame when the scene is heavy) or 60 fps (the 3D chip run faster, a new picture every game frame). The game keeps
+ * the setting (its cfg) and applies it; note = its line under the page (NULL: the general one). NULL = no such row (every other game). */
+typedef struct { int (*get)(void); void (*set)(int on); const char *note; } eng_ui_rate3d;
+void eng_ui_set_rate3d(const eng_ui_rate3d *r);
+void eng_ui_cancel_quit(void);                            /* the host handled Game > Restart itself (a set restarting together) */
 bool eng_ui_restart_requested(void);                     /* File > Restart: the host re-launches the program */
 void eng_ui_input_begin(void);                           /* around the host's SDL_PollEvent loop */
 void eng_ui_input_end(void);

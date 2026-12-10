@@ -17,7 +17,7 @@ SRC=$(cd "$1" && pwd) || exit 1
 STAGE=$2; shift 2
 PKG=$(cd "$(dirname "$0")" && pwd); LIST="$PKG/../games.list"
 JOBS=${JOBS:-2}; HEAVY_JOBS=${HEAVY_JOBS:-1}; CLEAN=${CLEAN:-1}
-HEAVY=" raverace tokyowar dirtdash adillor timecris acedriver cybrcomm ridgera2 cybsled victlap ridgerac "
+HEAVY=" raverace tokyowar dirtdash adillor timecris acedriver cybrcomm ridgera2 cybsled victlap ridgerac starblad solvalou aircomb driveyes winrun "
 GEN=(); command -v ninja >/dev/null 2>&1 && GEN=(-G Ninja)
 WANT=" $* "
 
@@ -33,13 +33,16 @@ while IFS='|' read -r keys folder target bin app icon data title zips extra styl
         hit=""; for k in $(echo "$keys" | tr ',' ' ') "$folder"; do case "$WANT" in *" $k "*) hit=1 ;; esac; done
         [ -n "$hit" ] || continue
     fi
-    G="$SRC/$folder"; B="$G/build-linux"
+    G="$SRC/$folder"; B="$G/build-linux"; EX="$G/extracted"; GD="$G/gen"; SETARG=()
+    if [ -f "$G/tools/set.sh" ]; then                 # one folder, several sets, a program each (Winning Run: -DWR_SET=<set>)
+        B="$G/build-linux-$data"; EX="$G/extracted/$data"; GD="$G/gen/$data"; SETARG=(-DWR_SET="$data")
+    fi
     printf '\n=== %s (%s) ===\n' "$title" "$folder"
-    if [ -z "$(ls -A "$G/extracted" 2>/dev/null)" ]; then
+    if [ -z "$(ls -A "$EX" 2>/dev/null)" ]; then
         echo "*** $title: $folder/extracted/ is empty -- build it once with its build.sh and the ROM zips ($zips) first"
         skipped="$skipped $folder"; continue
     fi
-    if [ "$folder" != . ] && ! ls "$G"/gen/*lifted*.c >/dev/null 2>&1; then     # a Ghidra port never translated in this tree
+    if [ "$folder" != . ] && ! ls "$GD"/*lifted*.c >/dev/null 2>&1; then     # a Ghidra port never translated in this tree
         echo "*** $title: $folder/gen/ has no translated program (*lifted*.c) -- build it once with its build.sh (Ghidra, see its README) first"
         skipped="$skipped $folder"; continue
     fi
@@ -53,7 +56,7 @@ while IFS='|' read -r keys folder target bin app icon data title zips extra styl
         ( cd "$G" && python3 tools/make_prog.py extracted >/dev/null ) || { echo "*** $title: tools/make_prog.py failed"; failed="$failed $folder"; continue; }
     fi
     j=$JOBS; case "$HEAVY" in *" $folder "*) j=$HEAVY_JOBS ;; esac
-    if ! { cmake -S "$G" -B "$B" "${GEN[@]}" -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPORTABLE=ON >"$B.log" 2>&1 \
+    if ! { cmake -S "$G" -B "$B" "${GEN[@]}" "${SETARG[@]}" -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPORTABLE=ON >"$B.log" 2>&1 \
            && cmake --build "$B" --target "$target" -j"$j" >>"$B.log" 2>&1; } || [ ! -x "$B/$target" ]; then
         echo "*** $title FAILED -- the last lines of $B.log:"; tail -15 "$B.log"
         failed="$failed $folder"; continue
@@ -63,7 +66,8 @@ while IFS='|' read -r keys folder target bin app icon data title zips extra styl
     need=$(objdump -T "$LIBD/$bin" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
     echo "$title: $(du -h "$LIBD/$bin" | cut -f1), needs ${need:-?}"
     [ "$folder" = aking ] && install -m644 "$G/aking_subtitles.txt" "$LIBD/"      # read from beside the binary (s23/src/s23_subs.c)
-    { grep -v "^[^|]*|$folder|" "$STAGED" || true; } > "$STAGED.new"; mv "$STAGED.new" "$STAGED"      # a game staged before: its new line
+    [ -d "$B/fonts" ] && install -d "$LIBD/fonts" && install -m644 "$B"/fonts/* "$LIBD/fonts/"   # the menu's font, beside the binary (s23/src/eng/eng_ui.c)
+    { grep -v "^$keys|" "$STAGED" || true; }   # (by its keys: Winning Run's three sets share a folder) > "$STAGED.new"; mv "$STAGED.new" "$STAGED"      # a game staged before: its new line
     printf '%s\n' "$keys|$folder|$target|$bin|$app|$icon|$data|$title|$zips|$extra|$style|$desc" >> "$STAGED"
     # the command (/usr/bin/ICON), the menu entry and its icon
     printf '#!/bin/sh\nexec /usr/lib/namco-2x-systems/namco-2x-launch %s "$@"\n' "${keys%%,*}" > "$STAGE/usr/bin/$icon"; chmod 755 "$STAGE/usr/bin/$icon"

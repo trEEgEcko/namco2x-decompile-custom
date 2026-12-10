@@ -104,6 +104,7 @@ static const char *dump_dir;
  * at every frame while it is chosen and allowed (the race); when it ends (the original chosen again, or the race over) cam_restore puts
  * the original's words back once. The choice is kept in the game's cfg ("camera") and shown as a hint when it changes. */
 int g_cfg_camera;
+int g_cfg_cam_msg = 1;              /* the "Camera: ..." hint when the view changes (Controls > Camera change message; cfg camera_msg) */
 void rr_cam_cycle(void)
 {
     const rr_game_t *g = g_rr_game;
@@ -112,7 +113,7 @@ void rr_cam_cycle(void)
     char v[16]; snprintf(v, sizeof v, "%d", g_cfg_camera);
     rr_input_set_option(g->cfg_file, "camera", v);
     char h[96]; snprintf(h, sizeof h, "Camera: %s", g_cfg_camera ? g->cams[g_cfg_camera - 1].name : "original (cockpit)");
-    rr_ui_set_hint(h, 120);
+    if (g_cfg_cam_msg) rr_ui_set_hint(h, 120);
     fprintf(stderr, "[CAM] %s\n", h);
 }
 static void rr_cam_frame(void)
@@ -399,7 +400,13 @@ void rr_tick(void)
     if (windowed) {
         if (frame % 120 == 0) rr_hw_eeprom_save();     /* the test menu's settings and the records, once the game has changed them */
         do {
-            if (!rr_host_frame()) { perf_report(); rr_hw_eeprom_save(); rr_audio_close(); rr_host_close(); fprintf(stderr, "[RR] window closed at frame %u\n", frame); exit(0); }
+            if (!rr_host_frame()) {
+                const bool restart = rr_ui_restart_requested();                       /* Game > Restart: power-cycle the cabinet */
+                if (restart && getenv("N22_ONE_PC") && *getenv("N22_ONE_PC") && link_host_on()) { rr_ui_cancel_quit(); link_host_restart_all(); continue; }   /* a set on one PC restarts together */
+                perf_report(); rr_hw_eeprom_save(); rr_audio_close(); rr_host_close(); fprintf(stderr, "[RR] window closed at frame %u%s\n", frame, restart ? ": restarting" : "");
+                if (restart) link_host_relaunch();                                    /* the same command line again (Linux: in place) */
+                exit(0);
+            }
             /* the Online menu lives in this loop: the built-in host and the lobby (HELLO/WELCOME, ROSTER, READY,
              * START) must keep running while it is open, or "Host a LAN game" never gets its own HELLO.
              * In a race session too, as a keepalive (pings, and the built-in host keeps relaying for the
@@ -583,7 +590,8 @@ int main(int argc, char **argv)
     eng_args_strip(&argc, argv);    /* --set KEY=VALUE: a setting for this run (engine/eng_args.h, GitHub #85) */
     int frames_given = 0;
     rr_trap_hook = unknown_jump;
-    const int cab = link_host_prescan(argc, argv);    /* a linked copy: its own log (raveracer_cabN.log, acedriver_cabN.log) */
+    const int cab_cfg = link_host_prescan(argc, argv);    /* a linked copy: its own log (raveracer_cabN.log, acedriver_cabN.log) */
+    const int cab = g_rr_game->no_link ? 0 : cab_cfg;     /* a one-cabinet game (no_link: Ridge Racer) ignores link.cfg / --link */
     char logname[64], title[64];
     {   /* the game's own names (rr_game_t title / log_file; Rave Racer's when it has none) */
         const char *lf = g_rr_game->log_file ? g_rr_game->log_file : "raveracer.log", *dot = strrchr(lf, '.');
@@ -747,6 +755,8 @@ int main(int argc, char **argv)
                    snprintf(nvname, sizeof nvname, "%.*s_cab%d.nv", dot ? (int)(dot - g_rr_game->nv_file) : (int)strlen(g_rr_game->nv_file), g_rr_game->nv_file, cab); }
     else snprintf(nvname, sizeof nvname, "%s", g_rr_game->nv_file);
     const bool nv_loaded = windowed && !rep_path ? rr_hw_eeprom_persist(nvname) : false;
+    if (cab_cfg > 0 && cab == 0)
+        fprintf(stderr, "[RR] link play is on in link.cfg, but %s was a single cabinet with no link play: this run plays alone\n", g_rr_game->title ? g_rr_game->title : g_rr_game->name);
     if (cab > 0) {
         if (!link_host_open(&link_game)) {
             if (windowed) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, g_rr_game->title, "The link could not start.\n\nUsually another copy of the game is still running as the same cabinet (it may be hidden, e.g. the automatic check): close it, or restart the PC, and try again.\n\nDetails are in the log file beside the program.", NULL);
@@ -770,14 +780,14 @@ int main(int argc, char **argv)
       if (e) rr_hw_set_link_cabinet(atoi(e)); }
     if (g_cfg_net_name[0]) rr_net_set_name(g_cfg_net_name);        /* the saved lobby name (windowed: from rr_controls.cfg) */
     if (windowed && g_cfg_net_server[0]) rr_net_preset_server(g_cfg_net_server);  /* remembered, but connecting stays a menu action */
-    { const char *srv = getenv("RR_NET_SERVER");            /* headless/test bootstrap: connect at boot (env wins over cfg) */
+    { const char *srv = g_rr_game->no_link ? NULL : getenv("RR_NET_SERVER");   /* headless/test bootstrap: connect at boot (env wins over cfg) */
       if (srv && *srv) {
           const char *nm = getenv("RR_NET_NAME");
           if (nm && *nm) rr_net_set_name(nm);
           if (rr_net_set_server(srv)) rr_net_connect();
       }
       const char *hst = getenv("RR_NET_HOST");                /* headless/test: host a LAN game (the built-in server) */
-      if (hst && *hst == '1') {
+      if (hst && *hst == '1' && !g_rr_game->no_link) {
           const char *nm = getenv("RR_NET_NAME"); if (nm && *nm) rr_net_set_name(nm);
           rr_net_host_start();
       }

@@ -2232,6 +2232,14 @@ void attract_highscore_overlay_draw(int param_1)
   return;
 }
 
+/* The altar picture's offset: 0xE17370 / 0xE17372 are two signed 16-bit words (`move.w $e17372.l,d0 / ext.l d0` at ROM 0x03263E),
+ * the shake of the picture and of the hand. Read as the whole slots W[0x17370] / W[0x17372] they were 0xFFE0FFE8 and a 2-mod-4 slot
+ * rebuilt from its neighbours -- the counter at 0xE17374 -- so until the counter passed 0x98 (where the shake writes them anew)
+ * the hand, model 0x392 at that offset, was placed millions of units off screen: the story's "someone touched the sacred altar"
+ * showed the hand only after the button had been pressed. */
+#define LOGO_X ((int16_t)W16(0x17370))
+#define LOGO_Y ((int16_t)W16(0x17372))
+
 /* ---- attract_logo_init ---- */
 
 void attract_logo_init(void)
@@ -2243,8 +2251,8 @@ void attract_logo_init(void)
   g_fog_b = 0;
   W[0xEB16] = 0;
   W[0x17374] = 0;
-  W[0x17370] = 0xffe0;
-  W[0x17372] = 0xffe8;
+  W16_SET(0x17370, 0xffe0);   /* the picture's x / y: two 16-bit words (clr.l / move.w), see LOGO_X below */
+  W16_SET(0x17372, 0xffe8);
   attract_logo_run();
   return;
 }
@@ -2282,12 +2290,12 @@ void attract_logo_run(void)
     if (iVar1 < 0) {
       iVar1 = iVar1 + 3;
     }
-    W[0x17370] = (short)((iVar1 >> 2) / 0x8000) + -0x1c;
+    W16_SET(0x17370, (short)((iVar1 >> 2) / 0x8000) + -0x1c);
     iVar2 = iVar2 * (short)vrd16s(0x20B006 + (W[0x17374] * 0x2000 + -0x128000 >> 1 & 0x7ffe) * 2);
     if (iVar2 < 0) {
       iVar2 = iVar2 + 1;
     }
-    W[0x17372] = (short)((iVar2 >> 1) / 0x8000) + -0x10;
+    W16_SET(0x17372, (short)((iVar2 >> 1) / 0x8000) + -0x10);
   }
   /* ROM 0x032518..0x032530 / 0x0325DA: the picture's frame, 0 / 1 / 2 as the counter passes 0x78 and 0x80, pushed as a
    * word -- the call had lost it, so the tiles came from whatever was in the argument (the story's sacred altar was noise). */
@@ -2310,11 +2318,11 @@ void attract_logo_run(void)
   else {
     sVar3 = 0x172;
   }
-  iVar1 = W[0x17370] * 0x40 + 0x800;
+  iVar1 = LOGO_X * 0x40 + 0x800;
   if (iVar1 < 0) {
-    iVar1 = W[0x17370] * 0x40 + 0x81f;
+    iVar1 = LOGO_X * 0x40 + 0x81f;
   }
-  dsp_cmd_set_camera(2,uVar4,(iVar1 >> 5) + (int)sVar3,(W[0x17372] * 0x40 + 0x600) / 0x18 + -0x78,
+  dsp_cmd_set_camera(2,uVar4,(iVar1 >> 5) + (int)sVar3,(LOGO_Y * 0x40 + 0x600) / 0x18 + -0x78,
                      0x350,0,0,0,0);
   W[0x17374] = W[0x17374] + 1;
   if (0x10e < W[0x17374]) {
@@ -2337,8 +2345,8 @@ void attract_logo_tiles_draw(undefined4 param_1)
   do {
     sVar1 = 0;
     do {
-      sprite_draw_2d(7,(int)sVar3,(int)W[0x17370] + sVar1 * 0x110,
-                     (int)W[0x17372] + sVar2 * 0x110,0,0x22,0x22,0,0);
+      sprite_draw_2d(7,(int)sVar3,(int)LOGO_X + sVar1 * 0x110,
+                     (int)LOGO_Y + sVar2 * 0x110,0,0x22,0x22,0,0);
       sVar3 = sVar3 + 1;
       sVar1 = sVar1 + 1;
     } while (sVar1 < 3);

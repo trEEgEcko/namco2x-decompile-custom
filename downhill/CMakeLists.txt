@@ -27,7 +27,8 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/gen/dh_sub.c
 add_custom_command(OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/gen/dh_io.c
     COMMAND ${CMAKE_COMMAND} -E env H8_ROMSIZE=0x4000 python3 ${H8T}/h8_translate.py extracted/io.bin 0 s23io gen/dh_io.c ${H8IO_PREFIX}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/extracted/io.bin ${H8_TOOLS} ${H8IO_COV} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
-set(DH_SRC ${S23_HOST_SRC} src/dh_game.c gen/dh_sub.c gen/dh_io.c ${DH_LIFTED} ${S23_HOST_TAIL})
+set(DH_SRC ${S23_HOST_SRC} src/dh_game.c gen/dh_sub.c gen/dh_io.c ${DH_LIFTED} ${S23_HOST_TAIL} ${CMAKE_CURRENT_SOURCE_DIR}/../finfurl/src/ff_link.c)   # (the cabinet link: Final Furlong's, src/dh_game.c)
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../finfurl/src/ff_link.c PROPERTIES COMPILE_DEFINITIONS LINK_GAME_DH)
 option(PORTABLE "Bind glibc symbols to baseline versions (runs on glibc >= 2.34)" ON)
 if(PORTABLE AND NOT WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
   add_compile_options(-include ${S23_HOST_DIR}/include/glibc_compat.h)

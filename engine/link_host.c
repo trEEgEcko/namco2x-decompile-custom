@@ -180,6 +180,7 @@ static void place_window(SDL_Window *w)
 {
     SDL_Rect b;
     if (cfg.peers || SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(w), &b) != 0) return;
+    if (G && G->tag) { char v[32]; snprintf(v, sizeof v, "%s_SPLIT", G->tag); if (getenv(v)) return; }   /* placed by the host (ss22_host.c) */
     if (party) {                                                       /* no frames, side by side (2) or a 2 x 2 grid: together they fill the screen */
         if (!party_taskbar) {                                          /* the WHOLE screen, over the task bar (kept on top of it): --party-taskbar leaves it in view */
             SDL_Rect full;
@@ -508,6 +509,7 @@ void link_host_relaunch(void)
     memset(&si, 0, sizeof si); si.cb = sizeof si;
     if (n > 0 && n < 32768 && CreateProcessW(exe, cl, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
     else fprintf(stderr, "[LINK] the restart failed (error %lu)\n", (unsigned long)GetLastError());
+    _putenv("N22_ONE_PC=");                                            /* a restart, not a quit: the sister copies stay (eng_one_pc.h) */
 #else
     setenv("N22_LOG_APPEND", "1", 1);
     if (argv0) execv("/proc/self/exe", argv0);
@@ -527,6 +529,13 @@ static void restart_all_check(void)
         if (G && G->hint) G->hint("RESTARTING ALL CABINETS", 120);
         restart_in = 60;
     }
+}
+void link_host_restart_all(void)
+{
+    fprintf(stderr, "[LINK] this cabinet asked every cabinet to restart\n");
+    lnk_send_restart();
+    if (G && G->hint) G->hint("RESTARTING ALL CABINETS", 120);
+    restart_in = 60;
 }
 static void restart_all_now(void)
 {
@@ -1084,7 +1093,9 @@ void link_page_notes(void (*line)(const char *fmt, ...))
 /* THE LINK LIGHTS (Network page > Link lights): one light per cabinet of the set, at the bottom left of the screen. This cabinet is
  * blue and flickers as it sends; another is green (both ways) or amber (one way: it is heard here but does not hear this one, or its
  * set-up differs) and flickers as its messages arrive, red when nothing comes from it, grey when it is not in this set. */
-bool link_lights_on(void) { return on && F.lights && lnk_state() != LNK_GATHERING; }
+static bool lights_hidden;                                             /* a game's own setting over link.cfg's (Driver's Eyes' Cabinet page) */
+void link_lights_hide(bool hide) { lights_hidden = hide; }
+bool link_lights_on(void) { return on && F.lights && !lights_hidden && lnk_state() != LNK_GATHERING; }
 int  link_lights_pos(void) { return link_lights_on() ? F.lights : 0; }
 int link_lights(link_light *out)
 {

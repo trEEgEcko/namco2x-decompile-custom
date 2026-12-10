@@ -14,6 +14,10 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <SDL2/SDL.h>
+#ifdef _WIN32
+#include <SDL2/SDL_syswm.h>
+#include <windows.h>
+#endif
 #include "eng_gl.h"
 #include "render_target.h"
 #include "ss22_gl.h"
@@ -25,6 +29,8 @@
 #include "eng_pad.h"
 #include "eng_pace.h"
 #include "eng_vsync.h"
+#include "eng_one_pc.h"
+#include "post_gl.h"
 #include "tex_bake.h"
 #include "ss22_host.h"
 #include "link_host.h"
@@ -63,6 +69,7 @@ static const char *genv(const char *name)
     char v[64]; snprintf(v, sizeof v, "%s_%s", game->tag, name);
     return getenv(v);
 }
+static bool one_pc_set(void) { const char *e = getenv("N22_ONE_PC"); return e && *e; }   /* copies started together on one PC (the launcher) */
 
 bool ss22_host_open(const ss22_host_game *g, int scale, bool fs)      /* scale <= 0: the saved window size */
 {
@@ -74,7 +81,22 @@ bool ss22_host_open(const ss22_host_game *g, int scale, bool fs)      /* scale <
     eng_disp_load(game->cfg_file, scale, fs);                /* the saved display choices; --window N / --fullscreen override */
     if (game->aim) SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");      /* a light gun: the click that focuses the window is still a shot */
     g_eng_disp_light_gun = game->aim != NULL;
-    win = SDL_CreateWindow(game->title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+    g_eng_disp_adjust = true;                                /* present() applies Display > Brightness / Contrast */
+    /* <TAG>_DISPLAY: the monitor to open on -- a number, or L / C / R = the leftmost / middle / rightmost of the first three by where
+     * they sit on the desktop (Driver's Eyes' three screens, one copy each) */
+    int dpy = 0;
+    if (genv("DISPLAY")) {
+        const char *v = genv("DISPLAY");
+        if (*v == 'L' || *v == 'C' || *v == 'R') {
+            int n = SDL_GetNumVideoDisplays(), ord[3] = { 0, 1, 2 }, x[3] = { 0, 0, 0 };
+            if (n > 3) n = 3;
+            for (int k = 0; k < n; k++) { SDL_Rect r; x[k] = SDL_GetDisplayBounds(k, &r) == 0 ? r.x : k; }
+            for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (x[ord[b]] < x[ord[a]]) { const int t = ord[a]; ord[a] = ord[b]; ord[b] = t; }
+            const int want = *v == 'L' ? 0 : *v == 'C' ? 1 : 2;
+            dpy = n == 3 ? ord[want] : n == 2 ? ord[want == 2 ? 1 : 0] : 0;
+        } else dpy = atoi(v);
+    }
+    win = SDL_CreateWindow(game->title, SDL_WINDOWPOS_CENTERED_DISPLAY(dpy), SDL_WINDOWPOS_CENTERED_DISPLAY(dpy),
                            eng_disp_win_w(g_eng_disp.scale), eng_disp_win_h(g_eng_disp.scale),
                            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                            (g_eng_disp.winmode ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
@@ -102,16 +124,45 @@ bool ss22_host_open(const ss22_host_game *g, int scale, bool fs)      /* scale <
     const bool audio = eng_audio_open();
     eng_disp_attach(win);                          /* exclusive fullscreen, a size too big for this display; the volume */
     if (audio) game->snd_set_output(true);
+    /* <TAG>_SPLIT=L / C / R: a borderless window filling the left / middle / right third of its monitor (Driver's Eyes' three screens
+     * side by side on one monitor, one copy each): the whole height, over the task bar, black above and below the 4:3 picture, so the
+     * three pictures meet edge to edge with nothing of the desktop round them; Windows 11's rounded corners and window outline are
+     * turned off (they notched the joins) */
+    eng_one_pc_start();
+    if (genv("SPLIT") && strchr("LCR", *genv("SPLIT"))) {
+        const int k = *genv("SPLIT") == 'L' ? 0 : *genv("SPLIT") == 'C' ? 1 : 2;
+        const int d = SDL_GetWindowDisplayIndex(win) > 0 ? SDL_GetWindowDisplayIndex(win) : 0;
+        SDL_Rect b; SDL_GetDisplayBounds(d, &b);
+        const int x0 = b.x + b.w * k / 3, x1 = b.x + b.w * (k + 1) / 3;   /* the thirds tile the width exactly */
+        SDL_SetWindowFullscreen(win, 0);
+        SDL_SetWindowBordered(win, SDL_FALSE);
+        SDL_SetWindowAlwaysOnTop(win, SDL_TRUE);                       /* over the task bar */
+        SDL_SetWindowSize(win, x1 - x0, b.h);
+        SDL_SetWindowPosition(win, x0, b.y);
+        g_eng_disp_fixed_window = true;
+#ifdef _WIN32
+        SDL_SysWMinfo wi; SDL_VERSION(&wi.version);
+        HMODULE dwm = LoadLibraryA("dwmapi.dll");
+        if (dwm && SDL_GetWindowWMInfo(win, &wi)) {
+            typedef HRESULT (WINAPI *set_attr_fn)(HWND, DWORD, LPCVOID, DWORD);
+            const set_attr_fn set_attr = (set_attr_fn)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+            const DWORD square = 1 /* DWMWCP_DONOTROUND */, none = 0xFFFFFFFE /* DWMWA_COLOR_NONE */;
+            if (set_attr) { set_attr(wi.info.win.window, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &square, sizeof square);
+                            set_attr(wi.info.win.window, 34 /* DWMWA_BORDER_COLOR */, &none, sizeof none); }   /* older Windows: no-ops */
+        }
+#endif
+    }
     eng_vsync_resync(&vs);
     return true;
 }
 
-static int headless_w = 640;                         /* ENG_SHOT_W=<px>: --shots at that width (852 = 16:9) to see widescreen headless */
+static int headless_w = 640, headless_h = 480;      /* ENG_SHOT_W=<px>: --shots at that width (852 = 16:9) to see widescreen headless; ENG_SHOT_H: taller (big renders) */
 bool ss22_host_open_headless(void)
 {
     const char *e = getenv("ENG_SHOT_W");
-    if (e && atoi(e) >= 640 && atoi(e) <= 2560) headless_w = atoi(e);
-    headless_open = eng_gl_open_headless(headless_w, 480);
+    if (e && atoi(e) >= 640 && atoi(e) <= 4096) headless_w = atoi(e);
+    e = getenv("ENG_SHOT_H"); if (e && atoi(e) >= 480 && atoi(e) <= 4096) headless_h = atoi(e);
+    headless_open = eng_gl_open_headless(headless_w, headless_h);
     return headless_open;
 }
 
@@ -127,7 +178,7 @@ void ss22_host_shot(const char *path)
         ss22_draw(vw, vh);
         eng_gl_write_ppm(path, vw, vh);
     } else {
-        vw = headless_w; vh = 480;
+        vw = headless_w; vh = headless_h;
         ss22_draw(vw, vh);
         eng_gl_write_ppm(path, vw, vh);
     }
@@ -139,13 +190,27 @@ void ss22_host_shot(const char *path)
  * into the picture rectangle; the menu, when open, goes over it. */
 static SDL_Rect pic_r, gun_r;                        /* the last picture rectangle (drawable pixels) and the 4:3 part of it the light gun aims over */
 static eng_pace *pace_log;                           /* set by present_with(): present() times the frame's work into it */
+/* Display > Brightness / Contrast: one more table over the finished picture, after the board's own gamma. 0 / 0 draws nothing. */
+static void picture_adjust(int vw, int vh)
+{
+    if (!g_eng_disp.brightness && !g_eng_disp.contrast) return;
+    static uint8_t lut[3][256];
+    const double k = 1.0 + g_eng_disp.contrast / 100.0, add = g_eng_disp.brightness * 1.28;
+    for (int v = 0; v < 256; v++) {
+        const double o = (v - 127.5) * k + 127.5 + add;
+        lut[0][v] = lut[1][v] = lut[2][v] = (uint8_t)(o < 0 ? 0 : o > 255 ? 255 : o + 0.5);
+    }
+    eng_post_lut(lut, vw, vh);
+}
 static void present(void)
 {
+    { const char *g = eng_disp_guard(); if (g) { if (eng_ui_is_open()) eng_ui_set_open(false); eng_ui_set_hint(g, 2); } }
     int rw, rh, vw, vh;
     eng_disp_render_size(&rw, &rh);
     rt_begin(win, rw, rh, &vw, &vh);
     struct timespec d0, d1; clock_gettime(CLOCK_MONOTONIC, &d0);
     ss22_draw(vw, vh);
+    picture_adjust(vw, vh);
     clock_gettime(CLOCK_MONOTONIC, &d1);
     { static int on = -1; if (on < 0) on = getenv("ENG_FTIME") != NULL;
       double ms = (d1.tv_sec - d0.tv_sec) * 1e3 + (d1.tv_nsec - d0.tv_nsec) * 1e-6;
@@ -180,6 +245,7 @@ static void present(void)
     pic_r = r; gun_r = r;
     if (g_eng_disp.wide) { const int w = (int)(r.h * 4.0 / 3.0 + 0.5); gun_r.x = r.x + (r.w - w) / 2; gun_r.w = w; }   /* the 2D layers and the gun stay 4:3 */
     rt_end_rect(win, r.x, r.y, r.w, r.h, eng_disp_sharp());
+    if (game->overlay) game->overlay(r.x, r.y, r.w, r.h);
     if (game->aim && g_eng_disp.gun_border) {          /* the light gun's border (Sinden-style guns track it): white, all round the window */
         int dw, dh; SDL_GL_GetDrawableSize(win, &dw, &dh);
         const float b = (float)(g_eng_disp.gun_border * (dw < dh ? dw : dh) / 100);
@@ -277,7 +343,10 @@ static bool pump(void)
     if (!eng_ui_is_open() && eng_pad_start_hold(60)) { eng_ui_set_open(true); game->input_neutral(); fprintf(stderr, "[HOST] menu open (Start held)\n"); }
     eng_ui_input_end();
     bool quit = false;
-    if (eng_ui_quit_requested()) { quit = true; restart_req = eng_ui_restart_requested(); }
+    if (eng_ui_quit_requested()) {
+        if (eng_ui_restart_requested() && one_pc_set() && link_host_on()) { eng_ui_cancel_quit(); link_host_restart_all(); }   /* the set is one machine */
+        else { quit = true; restart_req = eng_ui_restart_requested(); }
+    }
     return !quit;
 }
 
@@ -297,9 +366,28 @@ bool ss22_host_pointer(float *nx, float *ny, bool *inside)
     return true;
 }
 
+/* copies started together on one PC (N22_ONE_PC) share one settings file: when it changes (one copy's menu saved it), the others load it
+ * again -- the Display choices but their own window's mode and size, and the game's own (settings_changed). Looked at twice a second. */
+static void settings_follow(void)
+{
+    static int n; static char last[8192]; static size_t last_n; static bool have;
+    if (!one_pc_set() || ++n % 30) return;
+    FILE *f = fopen(game->cfg_file, "rb"); if (!f) return;
+    char now[8192]; const size_t k = fread(now, 1, sizeof now, f); fclose(f);
+    const bool same = have && k == last_n && !memcmp(now, last, k);
+    memcpy(last, now, k); last_n = k;
+    if (!have) { have = true; return; }
+    if (same) return;
+    const int wm = g_eng_disp.winmode, sc = g_eng_disp.scale;
+    eng_disp_load(game->cfg_file, 0, false);
+    g_eng_disp.winmode = wm; g_eng_disp.scale = sc;
+    if (game->settings_changed) game->settings_changed();
+    fprintf(stderr, "[HOST] the settings file changed (another copy's menu): loaded again\n");
+}
 bool ss22_host_frame(void)
 {
     if (!win) return true;
+    settings_follow();
     { static int at = -2, mp = 1, mr = 0, n; static const char *keys;      /* <tag>_MENU_AT=<frame>[:<page>:<row>], <tag>_MENU_KEYS=<u d l r o b n p ...>: tests drive the menu */
       if (at == -2) { at = -1; const char *e = genv("MENU_AT"); if (e) sscanf(e, "%d:%d:%d", &at, &mp, &mr); keys = genv("MENU_KEYS"); }
       if (at >= 0 && ++n == at) { if (mp >= 0) { eng_ui_goto(mp, mr); eng_ui_set_open(true); game->input_neutral(); for (const char *k = keys; k && *k; k++) eng_ui_nav(*k); }
@@ -334,7 +422,7 @@ bool ss22_host_frame(void)
     struct timespec a0, a1, a2, a3; if (ftm) clock_gettime(CLOCK_MONOTONIC, &a0);
     if (!pump()) return false;
     if (game->aim) SDL_ShowCursor(eng_ui_is_open() || paused ? SDL_ENABLE : SDL_DISABLE);   /* the crosshair is the pointer */
-    else { const int want = (!g_eng_disp.winmode || eng_ui_is_open()) ? SDL_ENABLE : SDL_DISABLE;   /* fullscreen hides the pointer for the game, the menu needs it */
+    else { const int want = ((!g_eng_disp.winmode && !(game->hide_pointer && game->hide_pointer())) || eng_ui_is_open()) ? SDL_ENABLE : SDL_DISABLE;   /* fullscreen hides the pointer for the game, the menu needs it */
            if (SDL_ShowCursor(SDL_QUERY) != want) SDL_ShowCursor(want); }
     if (!paused && !eng_ui_is_open()) game->input_update();
     else if (link_host_on()) game->input_neutral();  /* linked, the menu open: the game plays on, hands off */
@@ -351,6 +439,7 @@ bool ss22_host_frame(void)
         if (ev + pr + pc > 40.0) fprintf(stderr, "[FTIME-HOST] events %.1f  present %.1f  pace %.1f ms\n", ev, pr, pc);
     }
     eng_pace_after(&pl, game->tag);
+    if (eng_ui_is_open()) fprintf(stderr, "[HOST] menu open\n");
     while (!link_host_on() && (paused || eng_ui_is_open())) {   /* the game stops (P, or the menu); the window keeps answering. Not a
                                                      * linked one: a stopped cabinet goes silent and the others drop it until they restart */
         eng_pace_reset(&pl);
@@ -360,7 +449,7 @@ bool ss22_host_frame(void)
             if (eng_ui_is_open()) { present(); if (!vs.vsync) SDL_Delay(12); }
             else SDL_Delay(10);
         }
-        if (!paused && !eng_ui_is_open()) eng_vsync_resync(&vs);
+        if (!paused && !eng_ui_is_open()) { eng_vsync_resync(&vs); fprintf(stderr, "[HOST] back to the game\n"); }
     }
     return true;
 }
@@ -368,10 +457,14 @@ bool ss22_host_frame(void)
 void ss22_host_message(const char *const *lines, int n)
 {
     if (!win) return;
+    const char *guard = eng_disp_guard(), *more[16];
+    if (guard && n < 16) { memcpy(more, lines, sizeof *lines * (size_t)n); more[n++] = guard; lines = more; }
     int dw, dh; SDL_GL_GetDrawableSize(win, &dw, &dh);
     glViewport(0, 0, dw, dh);
     glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
-    eng_ui_draw_message(lines, n);
+    static Uint64 first; if (!first) first = SDL_GetTicks64();
+    if (guard || !one_pc_set() || SDL_GetTicks64() - first > 6000) eng_ui_draw_message(lines, n);   /* a set on one PC gathers in a second or two:
+                                                                                         * black till then, not a box on each screen */
     { static int shot; const char *e = genv("WAITSHOT");       /* <tag>_WAITSHOT=<file.ppm>: TEST, the waiting screen as drawn (a screen
                                                                    * capture cannot see an exclusive full screen) */
       if (e && !shot && ++shot) { glReadBuffer(GL_BACK); if (eng_gl_write_ppm(e, dw, dh)) fprintf(stderr, "[HOST] saved %s (%dx%d)\n", e, dw, dh); } }

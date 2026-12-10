@@ -76,7 +76,7 @@ static const char *fs_poly =
     "uniform sampler2D t_fog; uniform int u_fog, u_seam;\n"
     "in vec3 v_uvs; flat in vec4 v_par; flat in vec4 v_clip; flat in vec2 v_ext; flat in vec4 v_uvb;\n"
     "uint b8(vec4 t, int c) { return uint(t[c] * 255.0 + 0.5); }\n"
-    "uniform int u_filt, u_aniso, u_shmax, u_uvclamp; uniform ivec2 u_key;\n"                                   /* the optional 3D texture filter for polygons without the no-filter flag (1024): 1 bilinear, 2 trilinear-like (u_aniso 0) or anisotropic (u_aniso = 2..16), 3 sharp bilinear, 4 sharp trilinear */
+    "uniform int u_filt, u_aniso, u_shmax, u_uvclamp; uniform ivec2 u_key, u_key2;\n"                                   /* the optional 3D texture filter for polygons without the no-filter flag (1024): 1 bilinear, 2 trilinear-like (u_aniso 0) or anisotropic (u_aniso = 2..16), 3 sharp bilinear, 4 sharp trilinear */
     "uint tex_pen(uint tx, uint ty) {\n"                               /* the pen at texel (tx, ty): tile map, its flips, the texture ROM -- ty already holds the polygon's tbase */
     "  uint id = ((tx >> 4u) & 0xFFu) | ((ty << 4u) & 0x1FFF00u);\n"
     "  vec4 m = texelFetch(t_map, ivec2(int(id & 2047u), int(id >> 11u)), 0);\n"
@@ -144,7 +144,8 @@ static const char *fs_poly =
     "  else if ((cmode & 2) != 0) { pbase += 0xE0u + uint((cmode & 8) << 1); pmask = 15u; pshift = uint(4 * (~cmode & 1)); }\n"
     "  uint pen = tex_pen(tx, ty);\n"
     "  if ((fl & 8192) != 0 && pen != 0u) discard;\n"
-    "  if ((fl & 32768) != 0 && (int(pen) == u_key.x || int(pen) == u_key.y)) discard;\n"   /* s23_poly.keyed (s23_game.direct_key_pal): the key pens transparent */                      /* s23_poly.solid 2: only where the pen is 0 */                                      /* the tile map: tile number and its flips, then the texture ROM */
+    "  if ((fl & 32768) != 0 && (int(pen) == u_key.x || int(pen) == u_key.y)) discard;\n"
+    "  if ((fl & 65536) != 0 && (int(pen) == u_key2.x || int(pen) == u_key2.y)) discard;\n"   /* s23_poly.keyed 2 (s23_game.direct_key_pal2) */   /* s23_poly.keyed (s23_game.direct_key_pal): the key pens transparent */                      /* s23_poly.solid 2: only where the pen is 0 */                                      /* the tile map: tile number and its flips, then the texture ROM */
     "  if (u_prio != 0) {\n"                                               /* the priority target: R text-or-7, G any polygon, A last was 7 */
     "    int pv = (fl >> 3) & 7;\n"
     "    gl_FragColor = vec4(pv == 7 ? 1.0 : 0.0, pv != 0 ? 1.0 : 0.0, 0.0, pv == 7 ? 1.0 : 0.0); return;\n"
@@ -372,8 +373,8 @@ int s23_gl_init(void)
     if (!(prog_poly = program(vs_poly, fs_poly)) || !(prog_text = program(vs_text, fs_text)) || !(prog_gamma = program(vs_text, fs_gamma))) return 0;
     ug[0] = p_glGetUniformLocation(prog_gamma, "t_src"); ug[1] = p_glGetUniformLocation(prog_gamma, "t_lut");
     static const char *pn[] = { "t_rom", "t_map", "t_pal", "t_sten", "u_scale", "u_h", "u_prio", "u_pfade", "u_ff", "u_alpha", "u_alpha_pen", "u_pcol", "u_fcol", "u_ex",
-                                "t_near", "t_nearz", "u_near", "u_depth", "u_keep", "t_photo", "u_photo", "t_fog", "u_fog", "u_fogc", "u_seam", "u_filt", "u_aniso", "u_shmax", "u_uvclamp", "u_key" };   /* (the fog: the author's 0.10, after ours) */
-    for (int i = 0; i < 30; i++) up[i] = p_glGetUniformLocation(prog_poly, pn[i]);
+                                "t_near", "t_nearz", "u_near", "u_depth", "u_keep", "t_photo", "u_photo", "t_fog", "u_fog", "u_fogc", "u_seam", "u_filt", "u_aniso", "u_shmax", "u_uvclamp", "u_key", "u_key2" };   /* (the fog: the author's 0.10, after ours) */
+    for (int i = 0; i < 31; i++) up[i] = p_glGetUniformLocation(prog_poly, pn[i]);
     static const char *tn[] = { "t_mix", "t_pal", "t_prio", "u_scale", "u_h", "u_pass", "u_fade", "u_ff", "u_alpha", "u_amask", "u_c12", "u_c13", "u_fcol", "u_ex", "t_band",
                                 "u_nts", "u_ts", "u_td", "u_unused18", "u_unused19", "u_nst", "u_st0", "u_st1", "t_wrap" };
     for (int i = 0; i < 24; i++) ut[i] = p_glGetUniformLocation(prog_text, tn[i]);
@@ -433,7 +434,7 @@ static int fill_vertices(const s23_built *b)
         for (int q = 0; q < wsn && full && !wst; q++) if (p->model == wsl[q]) wst = 1;
         const float stretch = wst ? (320.0f + (float)ex) / 320.0f : 1.0f;   /* (s23_game.h wide_stretch) */
         const int ccl = full || (ex && (p->wide_ext & 1) && !p->clip43) ? -ex : cl, ccr = full || (ex && (p->wide_ext & 2) && !p->clip43) ? 640 + ex : cr;   /* (s23_poly.wide_ext) */
-        const float flags = (float)(p->stencil | p->blend << 1 | p->alpha_enabled << 2 | (p->prioverchar & 7) << 3 | (p->boost != 0) << 6 | p->fog << 7 | p->role << 8 | p->flat << 10 | p->nodepth << 11 | (p->solid & 3) << 12 | p->noalpha << 14 | p->keyed << 15);   /* bits 8-9: s23_game.depth_role; bit 10: a screen-flat polygon (s23_poly.flat: direct, or an immediate at one depth): the 3D texture filter leaves it sharp; bit 11: no depth of its own (s23_poly.nodepth): out of exact depth */   /* bit 7: the author's depth fog (bit 6 is our boost) */
+        const float flags = (float)(p->stencil | p->blend << 1 | p->alpha_enabled << 2 | (p->prioverchar & 7) << 3 | (p->boost != 0) << 6 | p->fog << 7 | p->role << 8 | p->flat << 10 | p->nodepth << 11 | (p->solid & 3) << 12 | p->noalpha << 14 | (p->keyed == 1) << 15 | (p->keyed == 2) << 16);   /* bits 8-9: s23_game.depth_role; bit 10: a screen-flat polygon (s23_poly.flat: direct, or an immediate at one depth): the 3D texture filter leaves it sharp; bit 11: no depth of its own (s23_poly.nodepth): out of exact depth */   /* bit 7: the author's depth fog (bit 6 is our boost) */
         /* the polygon's uv box for the bilinear filters (fs_poly): the first texel and the last one the board shows (texel floor(u) for u
          * inside the box: ceil(max) - 1, a hair of float slack below an exact integer) */
         float bu0 = 1e30f, bv0 = 1e30f, bu1 = -1e30f, bv1 = -1e30f;
@@ -729,7 +730,7 @@ unsigned s23_gl_draw(const s23_built *b)
             photo_gen_up = s23_photo_gen; bind_tex(6, t_photo); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, S23_PHOTO_W, 256, GL_BGRA, GL_UNSIGNED_BYTE, s23_photo_tex); }
         bind_tex(6, t_photo); p_glUniform1i(up[19], 6); p_glUniform1i(up[20], s23_game.photo_page);
         p_glUniform1i(up[24], seam); p_glUniform1i(up[27], s23_game.shade_full ? 255 : 63);   /* (s23_game.h shade_full) */
-        p_glUniform1i(up[28], s23_game.uv_clamp); p_glUniform2i(up[29], s23_game.direct_key_pen[0], s23_game.direct_key_pen[1]);
+        p_glUniform1i(up[28], s23_game.uv_clamp); p_glUniform2i(up[29], s23_game.direct_key_pen[0], s23_game.direct_key_pen[1]); p_glUniform2i(up[30], s23_game.direct_key_pen2[0], s23_game.direct_key_pen2[1]);
         { static int ef = -2, ea = -2;
           if (ef == -2) { const char *e = getenv("S23_TEX_FILTER"); ef = e && *e ? atoi(e) : -1; if (ef > 4) ef = 4; }       /* S23_TEX_FILTER=0|1|2|3|4 (2 trilinear, 3 sharp bilinear, 4 sharp trilinear), S23_TEX_ANISO=0|2|4|8|16 win for a run */
           if (ea == -2) { const char *e = getenv("S23_TEX_ANISO"); ea = e && *e ? atoi(e) : -1; }

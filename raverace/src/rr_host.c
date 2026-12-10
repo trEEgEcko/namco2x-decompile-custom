@@ -123,13 +123,7 @@ static void save_opt(const char *k, const char *v);
  * to the window. Its HEIGHT is what counts; the width follows the shape --
  * 4:3, or with WIDESCREEN the window's own shape, filled with more track at
  * the sides. 640x480 is the board's own picture and the default. */
-static const struct { int w, h; } res_list[] = {
-    { 640, 480 }, { 0, 0 },                                 /* the board; native (window pixels) */
-    { 800, 600 }, { 960, 720 }, { 1024, 768 }, { 1280, 960 }, { 1440, 1080 }, { 1600, 1200 }, { 1920, 1440 },
-    { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 },
-    { 1280, 800 }, { 1920, 1200 }, { 2560, 1080 }, { 3440, 1440 },
-};
-#define NRES ((int)(sizeof res_list / sizeof res_list[0]))
+#include "eng_reslist.h"   /* the resolutions: the presets plus the display's own modes (custom ones too) */
 static const char *aspect_name[4] = { "stretch", "4:3", "8:7", "16:9" };
 /* the render size for the current window and settings */
 static void render_size(int *w, int *h)
@@ -271,8 +265,8 @@ void rr_host_set_stick_steer(int level)
 void rr_host_set_net_server(const char *s) { snprintf(g_cfg_net_server, sizeof g_cfg_net_server, "%s", s); save_opt("net_server", g_cfg_net_server); rr_net_set_server(g_cfg_net_server); }
 void rr_host_set_net_name(const char *s) { snprintf(g_cfg_net_name, sizeof g_cfg_net_name, "%s", s); save_opt("net_name", g_cfg_net_name); rr_net_set_name(g_cfg_net_name); }
 void rr_host_toggle_record(void) { toggle_record(); }
-int  rr_host_res_count(void) { return NRES; }
-void rr_host_res_get(int i, int *w, int *h) { if (i < 0 || i >= NRES) i = 0; *w = res_list[i].w; *h = res_list[i].h; }
+int  rr_host_res_count(void) { const eng_res_t *l; return eng_res_list(win, &l); }
+void rr_host_res_get(int i, int *w, int *h) { const eng_res_t *l; const int n = eng_res_list(win, &l); if (i < 0 || i >= n) i = 0; *w = l[i].w; *h = l[i].h; }
 void rr_host_render_size(int *w, int *h) { render_size(w, h); }
 
 static const char *shot_dir = "screenshots";

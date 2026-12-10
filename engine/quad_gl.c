@@ -488,6 +488,20 @@ static int bb_n, bb_valid;
 static struct bbstate { GLuint tex; int env, alpha, blend, prio, tex_on, sc_on, fog; int sc[4]; float frgb[3]; int depth, filt; } bb_run;
 static int depth_applied;                /* GL_DEPTH_TEST as this file last set it (only depth-tested runs ever turn it on) */
 
+/* THE VERTEX POINTER: 2 floats a vertex (bb_xy), or 3 in a depth run (bb_xyz: System 21). It changes only when a run needs the other
+ * one, with a glFlush first. Intel's Windows driver (Iris Xe, 30.0.101.1960) holds a small glDrawArrays back and then draws it with
+ * the pointer set AFTER the call: putting the 2-float pointer back behind every depth run lost each run of up to about 30 quads.
+ * That is what is left when a car is against a barrier, so all the 3D went (Driver's Eyes). Without the glFlush the small run
+ * BEFORE a switch is lost the same way (measured: 2D run, then depth run). */
+static int vp_size;                                     /* 0 = not set yet */
+static void vertex_pointer(int size)
+{
+    if (vp_size == size) return;
+    if (vp_size) glFlush();
+    if (size == 3) glVertexPointer(3, GL_FLOAT, 0, bb_xyz); else glVertexPointer(2, GL_FLOAT, 0, bb_xy);
+    vp_size = size;
+}
+
 static void bb_flush(void)
 {
     if (!bb_n) return;
@@ -496,11 +510,7 @@ static void bb_flush(void)
      * behind our back, and commit() below binds only when the page is dirty --
      * a clean page would draw against whatever texture was last bound */
     if (bb_run.tex_on) { qs_bind(bb_run.tex); tex_bake_commit(bb_run.tex); }   /* the page's dirty bands upload once, here, not per bake */
-    if (bb_run.depth) {
-        glVertexPointer(3, GL_FLOAT, 0, bb_xyz);
-        glDrawArrays(GL_TRIANGLES, 0, bb_n);
-        glVertexPointer(2, GL_FLOAT, 0, bb_xy);
-    } else
+    vertex_pointer(bb_run.depth ? 3 : 2);
     glDrawArrays(GL_TRIANGLES, 0, bb_n);
     g_bb_draws++;
     bb_n = 0;
@@ -642,7 +652,8 @@ void eng_draw_resume(void)
     glEnableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_COLOR_ARRAY);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-    glVertexPointer(2, GL_FLOAT, 0, bb_xy);
+    if (vp_size == 3) glFlush();                        /* set anew whatever it was: the menu and the games set their own in between */
+    vp_size = 0; vertex_pointer(2);
     glColorPointer(4, GL_FLOAT, 0, bb_rgba);
     glTexCoordPointer(4, GL_FLOAT, 0, bb_st);
     if (mt_xbar) {                          /* unit 1's coordinates: the mode-3 fog factor (ignored while unit 1 is off) */
@@ -692,6 +703,29 @@ void eng_draw_end(void)
     qs_reset();
 }
 
+/* the polygon's edges moved out by d (board pixels), each corner along its mitre (at most 3d) -- engine/s23 crack_fill's way */
+static void crack_fill_sv(geo_sv *v, int n, float d)
+{
+    float x[8], y[8], a = 0.f;
+    if (n > 8) return;
+    for (int i = 0; i < n; i++) { x[i] = v[i].x; y[i] = v[i].y; }
+    for (int i = 0; i < n; i++) { const int j = (i + 1) % n; a += x[i] * y[j] - x[j] * y[i]; }
+    if (a == 0.f) return;
+    const float sgn = a > 0.f ? 1.f : -1.f;
+    for (int i = 0; i < n; i++) {
+        const int pi = (i + n - 1) % n, ni = (i + 1) % n;
+        float ex1 = x[i] - x[pi], ey1 = y[i] - y[pi], ex2 = x[ni] - x[i], ey2 = y[ni] - y[i];
+        const float l1 = sqrtf(ex1 * ex1 + ey1 * ey1), l2 = sqrtf(ex2 * ex2 + ey2 * ey2);
+        if (l1 < 1e-4f || l2 < 1e-4f) continue;
+        ex1 /= l1; ey1 /= l1; ex2 /= l2; ey2 /= l2;
+        const float n1x = ey1 * sgn, n1y = -ex1 * sgn, n2x = ey2 * sgn, n2y = -ex2 * sgn;   /* the outward normals */
+        float mx = n1x + n2x, my = n1y + n2y; const float dd = 1.f + n1x * n2x + n1y * n2y;
+        if (dd < 1e-3f) continue;
+        mx = mx * d / dd; my = my * d / dd;
+        const float ml = sqrtf(mx * mx + my * my); if (ml > 3.f * d) { mx *= 3.f * d / ml; my *= 3.f * d / ml; }
+        v[i].x = x[i] + mx; v[i].y = y[i] + my;
+    }
+}
 static void draw_quad_one(const geo_quad *q, const eng_draw_cfg *cfg)
 {
     if (cfg->flat_white) {                 /* coverage probe: flat white, no texture */
@@ -788,11 +822,24 @@ static void draw_quad_one(const geo_quad *q, const eng_draw_cfg *cfg)
          * batch's run state; it is applied when the run flushes, not here. */
         const GLint *vp = draw_vp;
         double kx = (double)vp[2] / (g_scene_x1 - g_scene_x0), ky = (double)vp[3] / ENG_SCREEN_H;
-        int x0 = vp[0] + (int)((cminx - g_scene_x0) * kx + 0.5);
-        int x1 = vp[0] + (int)((cmaxx + 1 - g_scene_x0) * kx + 0.5);
-        int y0 = vp[1] + (int)((ENG_SCREEN_H - 1 - cmaxy) * ky + 0.5);
-        int y1 = vp[1] + (int)((ENG_SCREEN_H - cminy) * ky + 0.5);
+        /* The box's pixels by the polygons' own rule -- a pixel is in when its CENTRE lies strictly inside the edges -- not by rounding
+         * the edges: above 640x480 an edge can fall exactly on a pixel centre (1.5x with the widescreen's fractional scene_x0), and
+         * rounding half up took that pixel in while the polygons beside it leave it out. Ridge Racer 2's and Rave Racer's mirror showed
+         * its picture one pixel past the frame's top and right sides. At whole scales nothing changes */
+        const double ex0 = (cminx - g_scene_x0) * kx, ex1 = (cmaxx + 1 - g_scene_x0) * kx;      /* from the viewport's left */
+        const double et = cminy * ky, eb = (cmaxy + 1) * ky;                                     /* from the viewport's top */
+        /* (1e-3: the edges come out of float maths a few 1e-5 either side of the centre -- 879.500011 for Rave Racer's mirror -- and the
+         * polygons' own float vertices land on the other side) */
+        const int px0 = (int)floor(ex0 - 0.5 + 1e-3) + 1, px1 = (int)ceil(ex1 - 0.5 - 1e-3);
+        const int rt = (int)floor(et - 0.5 + 1e-3) + 1, rb = (int)ceil(eb - 0.5 - 1e-3);       /* rows [rt, rb) from the top */
+        int x0 = vp[0] + px0, x1 = vp[0] + px1;
+        int y0 = vp[1] + vp[3] - rb, y1 = vp[1] + vp[3] - rt;                                    /* GL: from the bottom */
+        if (x1 < x0) x1 = x0;
+        if (y1 < y0) y1 = y0;
         scbox[0] = x0; scbox[1] = y0; scbox[2] = x1 - x0; scbox[3] = y1 - y0;
+        { static int sl = -1; if (sl < 0) sl = getenv("ENG_SCISSORLOG") != NULL;   /* tests: a sub-window's scissor box */
+          if (sl) fprintf(stderr, "[SCIS] ex %.6f %.6f clip %d..%d %d..%d sx0 %.3f kx %.4f vp %d,%d,%d,%d -> %d,%d %dx%d\n", ex0, ex1, cminx, cmaxx, cminy, cmaxy, g_scene_x0, kx,
+                          vp[0], vp[1], vp[2], vp[3], x0, y0, x1 - x0, y1 - y0); }
     }
 
     GLuint tex = 0;
@@ -882,6 +929,13 @@ static void draw_quad_one(const geo_quad *q, const eng_draw_cfg *cfg)
         sv[nsv].w = iw;
         sv[nsv].bri = sh;
         nsv++;
+    }
+    if (cfg->crack_fill > 0.0f && !q->direct && nsv >= 3 && eng_clip_full(q->clip) && !(cfg->nofilter_quad && cfg->nofilter_quad(q))) {
+        /* CRACK FILL (quad_gl.h): the edges out, in render pixels -- only the full-frame scene: not the HUD's polygon pieces, nor a sub-window's
+         * (a rear-view mirror, a radar): grown there they spread past the window's own edges (Ridge Racer 2's mirror) */
+        const GLint *vp = draw_vp;
+        const double kx = (double)vp[2] / (g_scene_x1 - g_scene_x0);   /* render pixels per board pixel */
+        if (kx > 1.05) crack_fill_sv(sv, nsv, (float)(cfg->crack_fill / kx));
     }
     double _tc = eng_now();
     int ncv = clip_to_screen(sv, nsv, cv);

@@ -1094,29 +1094,25 @@ int main(int argc, char* argv[]) {
                     continue;
                 }
 
-                /* Start on a pad PAUSES during gameplay (and resumes from any
-                 * pause) -- the pause camera below then lets the player orbit
-                 * the rider. Everywhere else it stays the cabinet START. */
-                if (ev.type == SDL_CONTROLLERBUTTONDOWN &&
-                    ev.cbutton.button == SDL_CONTROLLER_BUTTON_START && !ui_is_open()) {
-                    extern int input_in_gameplay(void);
-                    if (g_paused || input_in_gameplay()) { toggle_pause("Start"); continue; }
-                }
+                /* (namco2x-experimental) THE PAD'S START NO LONGER PAUSES: it is the cabinet START everywhere. The game stops while the
+                 * menu is open instead (R3 or the keyboard's menu key; below, `menu_frozen`), as the other games do. P still pauses
+                 * with the pause camera. */
 
                 /* Escape always reaches us; everything else goes to the menu
                  * while it is open, so menu clicks never leak into the game. */
-                if (!(ev.type == SDL_KEYDOWN &&
-                      (ev.key.keysym.sym == SDLK_ESCAPE || ev.key.keysym.sym == SDLK_BACKSPACE ||
-                       ev.key.keysym.sym == SDLK_F12)) &&
+                /* (namco2x-experimental) with the menu open Escape and Backspace are the menu's too: Esc closes it, Backspace goes back
+                 * a level (the console-style menu, engine/eng_console.h) -- Escape no longer leaves the game: Game > Exit does */
+                if (!(ev.type == SDL_KEYDOWN && !ui_is_open() &&
+                      (ev.key.keysym.sym == SDLK_ESCAPE || ev.key.keysym.sym == SDLK_BACKSPACE)) &&
+                    !(ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12) &&
                     ui_handle_event(&ev))
                     continue;
 
                 if (ev.type == SDL_KEYDOWN) {
                     switch (ev.key.keysym.sym) {
                     case SDLK_ESCAPE:
-                        /* Escape opens the menu; Escape again, with the menu
-                         * open, leaves the game (Backspace closes it). A key
-                         * being rebound takes the Escape as "cancel" instead. */
+                        /* Escape opens the menu (with the menu open the menu takes it: it closes the menu, or cancels a key
+                         * being rebound -- namco2x-experimental) */
                         if (!ui_is_open()) ui_toggle();
                         else if (!ui_cancel_capture()) running = false;
                         break;
@@ -1518,7 +1514,11 @@ int main(int argc, char* argv[]) {
               #undef WARP_SET32
               if (!seq) { wf = -1;
                           fprintf(stderr, "[WARPDBG] WARPED at f=%u\n", g_sys.frame_count); } } }
-        if (g_paused) {
+        /* THE MENU STOPS THE GAME (namco2x-experimental), as in the other games: no game frame and no sound while it is open (the
+         * map viewer and the object pickers, which live under the menu, keep the game as they had it). */
+        const bool menu_frozen = !headless && ui_is_open() && !ui_map_active();
+        { extern void audio_pause(bool); audio_pause(menu_frozen); }
+        if (g_paused || menu_frozen) {
             /* Hold the game where it is. The renderer still runs below, so the
              * paused frame keeps being drawn and the window stays live; only
              * the simulation is frozen. The pause camera moves meanwhile. */
@@ -1555,7 +1555,7 @@ int main(int argc, char* argv[]) {
             { extern void flight_rec_tick(void);      flight_rec_tick();
               extern void flight_replay_report(void); flight_replay_report(); }
         }
-        audio_hle_tick();
+        if (!menu_frozen) audio_hle_tick();   /* (the menu open: the sound driver waits too) */
         /* PROPCYCL_SNDCMDLOG=<path>: the six sound-command words the 68K
          * writes to the MCU every frame, so ours can be diffed against
          * MAME's own stream (tools/overnight/cap_sound.lua's CPU half). */

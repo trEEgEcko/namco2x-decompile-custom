@@ -287,6 +287,10 @@ downhill/build.sh downhill.zip namco_asca3.zip     # Downhill Bikers (split sets
 The new 68020 ports are translated from each game's own program with Ghidra and this fork's translator
 (`tools/gen/lift68k.py`, `tools/gen/ghidra/`); Gunmen Wars with its MIPS translator (`tools/gen/liftmips.py`,
 `gunwars/tools/regen.sh`); their `tools/import.sh` / `regen.sh` need `N22TOOLS` set to the folder with Ghidra and a JDK.
+The System 21 games from LuKa-86's fork (`starblad`, `solvalou`, `aircomb`, `driveyes`, `winrun` with its three sets) build with
+their `build.sh` (`winrun/build.sh winrun|winrungp|winrun91`): it takes the ROMs out of the zips and, the first time, translates the
+68000 programs with Ghidra (`N22TOOLS`; the shared steps are `tools/gen/s21_tools.sh`). Driver's Eyes' three screens:
+`driveyes/README.md`.
 The link tests run four copies on one PC over 127.0.0.1, with network faults injected:
 `tokyowar/tools/link_tests.sh` and `raverace/tools/link_tests.sh` (`gather`, `missing`, `bad`, `skew`, `crash`).
 
@@ -297,7 +301,7 @@ licence.
 
 This project is not affiliated with or endorsed by Bandai Namco. Tokyo Wars, Ridge Racer, Rave Racer, Ace Driver, 
 Ace Driver: Victory Lap, Time Crisis, Cyber Cycles, Cyber Commando, Cyber Sled, Armadillo Racing, Alpine Racer, 
-Alpine Surfer, Aqua Jet, Air Combat, Rapid River, Final Furlong, Angler King, Gunmen Wars, Panic Park, Downhill Bikers, Crisis Zone, Prop Cycle and Dirt Dash are trademarks 
+Alpine Surfer, Aqua Jet, Air Combat, Starblade, Solvalou, Driver's Eyes, Winning Run, Rapid River, Final Furlong, Angler King, Gunmen Wars, Panic Park, Downhill Bikers, Crisis Zone, Prop Cycle and Dirt Dash are trademarks 
 of Bandai Namco Entertainment Inc. You need your own legally obtained copy of each game.
 
 ## Credits
@@ -305,7 +309,7 @@ of Bandai Namco Entertainment Inc. You need your own legally obtained copy of ea
 - **[spacestate1](https://github.com/spacestate1)** for [namco22-decompile](https://github.com/spacestate1/namco22-decompile),
   the rebuilt games this fork is built on, and the long reverse-engineering work behind them. This fork would not exist
   without it. Their README is kept in [docs/ORIGINAL_README.md](docs/ORIGINAL_README.md).
-- **[LuKa-86](https://github.com/LuKa-86)** for [LAN VERSION](https://github.com/LuKa-86/namco22-arcade-lan) of namco22-decompile, and decompiled Ace Driver: Victory Lap, Gunmen Wars, Final Furlong, Rapid River and all other Super System 22 games.
+- **[LuKa-86](https://github.com/LuKa-86)** for [LAN VERSION](https://github.com/LuKa-86/namco22-arcade-lan) of namco22-decompile, and decompiled Ace Driver: Victory Lap, Gunmen Wars, Final Furlong, Rapid River and all other Super System 22 games, the System 21 games (Starblade, Solvalou, Air Combat, Driver's Eyes, Winning Run, Winning Run Suzuka Grand Prix, Winning Run '91) and Downhill Bikers' cabinet link.
 - **Claude** (Anthropic's AI, through Claude Code) wrote the fork's changes, the new ports and the launcher.
 - [MAME](https://www.mamedev.org) served as the reference for how the boards behave, and [Ghidra](https://ghidra-sre.org)
   made the analysis of the games' programs possible.

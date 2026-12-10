@@ -479,7 +479,7 @@ static void axis_update(int16_t *v, int neg, int pos) {
     if (*v > ADC_MAX) *v = ADC_MAX;
 }
 
-/* Gameplay proper: state 3, sub-state 3. Where the pad's Start means pause. */
+/* Gameplay proper: state 3, sub-state 3. */
 int input_in_gameplay(void)
 {
     return (int)_W[0x0CBC] == 3 && (int)_W[0x0CC0] == 3;
@@ -634,10 +634,9 @@ void input_poll(void) {
           if (coin_pulse > 0) inputs |= IN_COIN1;
       } }
 
-    /* In gameplay the pad's Start is PAUSE (main.c), so it must not also be
-     * the cabinet START there; A still is. */
+    /* The pad's Start is the cabinet START everywhere (it no longer pauses: the menu does, main.c); A is too. */
     if (keys[ui_binding[ACT_START]] || test_start ||
-        (pad_button(SDL_CONTROLLER_BUTTON_START) && !input_in_gameplay()) ||
+        pad_button(SDL_CONTROLLER_BUTTON_START) ||
         pad_button(SDL_CONTROLLER_BUTTON_A) ||
         raw_button(ACT_START))                           inputs |= IN_START1;
 

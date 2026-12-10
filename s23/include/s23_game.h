@@ -141,6 +141,10 @@ typedef struct {
                                                    * names, come out of one texture page whose letters sit on pen 0x5E (2,1,2: black) and 0x5F (2,1,50: navy);
                                                    * on the arcade they stand on the picture with no box (the cabinet footage). 0 = none */
     uint8_t direct_key_pen[2];
+    int direct_key_pal2;                          /* a second palette, with its own two key pens (direct_key_pen2): 500 GP's staff roll -- palette 0x7800,
+                                                   * its letters (white, D1..DF the edge ramp) on pen 0xD0 (2,9,42: navy): a navy box round every name
+                                                   * over the ending's replay (the report; the cabinet footage: white letters). 0 = none */
+    uint8_t direct_key_pen2[2];
     int (*shadow_once)(int model, int color_base, int tbase);   /* optional: 1 = this half-transparent (blend) polygon is part of a SHADOW -- a pixel any
                                                    * number of them cover is darkened once (the cabinet: one even shadow under a rider; drawn as MAME
                                                    * does, each of its overlapping pieces darkened the ground again, a patchwork) */
@@ -163,7 +167,8 @@ typedef struct {
                                                    * before the game puts the full view back is the 3D scene sent into it by mistake: those models get the full
                                                    * view that follows. 500 GP sends its scene between the Solo / ADVICE icon window and the restore on the
                                                    * frames its icon task skips (the screen white with the scene in the icon box for a second, single flicker
-                                                   * frames every ~5 s); the arcade footage shows the full scene there. Its real windows hold < 20 models */
+                                                   * frames every ~5 s); the arcade footage shows the full scene there. Its real windows hold < 20 models.
+                                                   * A full-width letterbox (320 wide, centred: the ending's replay) is not such a window */
     int vp_sticky_win;                            /* 1 = a model drawn through a viewport window in the list before stays in it when it slips out of it: drawn
                                                    * before the game sets its window (full screen), or after the next one (in another model's window). 500 GP:
                                                    * the tachometer needle (model 1808, its 48x56 window) huge in the middle of the screen for a frame now and

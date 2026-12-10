@@ -1,0 +1,29 @@
+# Game launcher (v0.98)
+
+One window for every game in this repository: pick a game, pick the folder that holds your MAME zips, play.
+
+- **Categories**: all games, by board (System 21, System 22, Super System 22, Gorgon, System 23) and by genre
+  (racing, shooting, light gun, sports, party). Each card shows the game's title logo (`logos/<id>.png`) and says
+  "NOT BUILT" or "NO ROMS" when something is missing; the panel on the right says which zips and how to build it.
+- **ROM folder**: F2, the Y button or *Settings*. When you play, the launcher puts the game's zips into the `roms/`
+  beside its program (a hard link when it can, a copy otherwise), so the games themselves need no change.
+  A game whose `extracted/` is already unpacked plays without the zips.
+- **Updates**: at start (it can be turned off in *Settings*) it asks GitHub for the newest commit of the public
+  repository (`update_repo` in `launcher.cfg`, default `PantaRei1983/namco2x-decompile-custom`) and shows a banner
+  when it is newer than this build. F5 / X opens the project page.
+- **Driver's Eyes**: asks how to play it -- one screen, three monitors, or the three screens side by side on one monitor.
+- Keys: arrows, Enter play, Tab category, F2 ROM folder, F3 locate the program, F5 news, F11 full screen, Esc back / quit.
+  Pad: A play, B back, LB/RB category, Y ROM folder, X news, Start play, Back quit.
+
+Where it looks for the programs: beside itself (the Windows names: `PropCycle.exe`, `WinningRun.exe`, `VictoryLap.exe` ...; the build targets `wrn`, `vl` ... too), then the
+source tree (`<game>/build/<program>`, `winrun/build-winrun*/`), from its own folder and up to two folders above,
+then the same in the **games folder** of *Settings* (`games_dir`). A program kept anywhere else: F3 or
+*Locate the program...* picks it by hand (`program.<game>` in `launcher.cfg`). `launcher.log`, beside the
+launcher, says where each game was found, or what it looked for.
+
+## Build
+
+    cmake -S launcher -B launcher/build && cmake --build launcher/build      # Linux: launcher/build/launcher
+
+`build-windows.sh` builds `GameLauncher.exe` into `windows-release/` with `fonts/` and `logos/` beside it.
+The settings live in `launcher.cfg` beside the program.

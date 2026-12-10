@@ -31,7 +31,9 @@ public class SeedTables extends GhidraScript {
 
     // An instruction nothing leads to: no instruction falls through into it and no branch or call names it. Such a one is the
     // start of a run that came from a table entry or a sweep -- the weaker evidence when a direct branch disagrees with it.
+    private final java.util.HashSet<Long> seeded = new java.util.HashSet<>();   // seeds marked "ADDR !": never the weak side (Starblade 0x19E5A, whose middle a later pass decodes)
     private boolean weak(Instruction v) {
+        if (seeded.contains(v.getAddress().getOffset())) return false;
         Instruction b = v.getPrevious();
         if (b != null && v.getAddress().equals(b.getFallThrough())) return false;
         for (ghidra.program.model.symbol.Reference r : getReferencesTo(v.getAddress()))
@@ -228,6 +230,10 @@ public class SeedTables extends GhidraScript {
 
     private final java.util.ArrayList<Long> userSeeds = new java.util.ArrayList<>();   // the seeds file's addresses (run())
 
+    // N22_S21_RULES=1 (the System 21 games' tools, from LuKa-86's fork): Starblade's jsr (d8,PC,Dn.w) tables, the tight switch-table rule
+    // and the gap clearing below. Every other game keeps the rules its translation was made with, so its regen gives the same code.
+    private final boolean s21 = "1".equals(System.getenv("N22_S21_RULES"));
+
     @Override
     public void run() throws Exception {
         mem = currentProgram.getMemory();
@@ -255,6 +261,7 @@ public class SeedTables extends GhidraScript {
                 line = line.trim();
                 if (line.isEmpty() || line.startsWith("#") || line.split("\\s+")[0].contains("-")) continue;
                 long t = Long.parseLong(line.split("\\s+")[0], 16);
+                if (line.split("\\s+").length > 1 && line.split("\\s+")[1].equals("!")) seeded.add(t);   // "ADDR !": this one wins every clash
                 if (plausible(t)) userSeeds.add(t);
                 if (plausible(t) && seed(t, true)) n++;
             }
@@ -287,7 +294,29 @@ public class SeedTables extends GhidraScript {
                 boolean viaReg = (op & 0xFFB8) == 0x4EB0;                    // jsr / jmp (d8,An,Xn): the table's address is in An
                 if (op != 0x4EBB && op != 0x4EFB && !viaReg) continue;       // jsr / jmp (d8,PC,Xn) and its full-format forms
                 int ext = mem.getShort(toAddr(a + 2)) & 0xFFFF;
-                if ((op == 0x4EFB || op == 0x4EBB) && (ext & 0x100) == 0) {  // a SWITCH (Alpine Racer 2's compiler):  move.w (d8,PC,Dn.w*2),Dn
+                if (s21 && op == 0x4EBB && (ext & 0x8F00) == 0) {          // (N22_S21_RULES=1: the System 21 games' tools)                  // Starblade's compiler:  move.w (d8a,PC,Dn.w),Dn ; jsr (d8b,PC,Dn.w)
+                    Instruction b = in.getPrevious(); long t1 = -1;          //  -- word offsets from d8b, the table at d8a (the index is pre-scaled,
+                    for (int k = 0; k < 3 && b != null && t1 < 0; k++, b = b.getPrevious()) {   // so a state's two entries can sit side by side)
+                        long ba = b.getAddress().getOffset();
+                        int bext = mem.getShort(toAddr(ba + 2)) & 0xFFFF;
+                        if ((mem.getShort(toAddr(ba)) & 0xF1FF) == 0x303B && (bext & 0x8F00) == 0) t1 = ba + 2 + (byte) (bext & 0xFF);
+                    }
+                    if (t1 >= 0) {
+                    long t2 = a + 2 + (byte) (ext & 0xFF), stop = size;
+                    int n = 0;
+                    for (int k = 0; k < 256; k++) {                          // the table ends where the first routine it names begins
+                        long ea = t1 + 2L * k;
+                        if (ea + 2 > size || ea + 2 > stop) break;
+                        long t = t2 + (short) mem.getShort(toAddr(ea));
+                        if (!plausible(t) || t < ea + 2) break;
+                        if (t < stop) stop = t;
+                        forced.add(t); n++;
+                    }
+                    if (n > 0) { tables++; clears.add(new long[] { t1, t1 + 2L * n - 1, a }); }
+                    continue;
+                    }
+                }
+                if ((op == 0x4EFB || (op == 0x4EBB && !s21)) && (ext & 0x100) == 0) {  // a SWITCH (Alpine Racer 2's compiler):  move.w (d8,PC,Dn.w*2),Dn
                                                                              // (jsr too: Ridge Racer's per-object state calls, 0xCF76 / 0x1DA3C)
                     boolean sw = false;                                      //  [nop]  jmp (d8,PC,Dn.w) -- a table of 16-bit offsets from its own start
                     Instruction b = in.getPrevious();
@@ -317,6 +346,34 @@ public class SeedTables extends GhidraScript {
                         }
                         continue;
                     }
+                    if (s21) {   // the System 21 games (LuKa-86): the TIGHT rule below
+                    // no bound test: the table ends where the first case it names begins. When the table is RIGHT AFTER the jmp and the
+                    // move reads the same table (Starblade's slave 0x5FAE: andi.w #0x1e; move.w (6,PC,D1.w),D1; jmp (2,PC,D1.w); 3 entries
+                    // Ghidra had decoded as instructions), code found inside the run does not end it and the run is cleared as data.
+                    // Otherwise (the old rule) the entries are only suggestions and the run stops at code -- junk "jmp"s decoded inside
+                    // data must not clear real code.
+                    boolean tight = false;
+                    b = in.getPrevious();
+                    for (int k = 0; k < 3 && b != null && !tight; k++, b = b.getPrevious()) {
+                        long ba = b.getAddress().getOffset();
+                        int bext = mem.getShort(toAddr(ba + 2)) & 0xFFFF;
+                        tight = (mem.getShort(toAddr(ba)) & 0xF1BF) == 0x303B && (bext & 0x8F00) == 0 && ba + 2 + (byte) (bext & 0xFF) == table;
+                    }
+                    tight = tight && table == a + 4;
+                    long stop = size;
+                    int n = 0;
+                    for (int k = 0; k < 256; k++) {
+                        long ea = table + 2L * k;
+                        if (ea + 2 > size || ea + 2 > stop) break;
+                        if (!tight && k > 0 && currentProgram.getListing().getInstructionAt(toAddr(ea)) != null) break;
+                        long t = table + (short) mem.getShort(toAddr(ea));
+                        if (!plausible(t) || t <= a || (tight && t < ea + 2)) break;
+                        if (t < stop) stop = t;
+                        if (tight) forced.add(t); else targets.add(t);
+                        n++;
+                    }
+                    if (tight && n > 0) clears.add(new long[] { table, table + 2L * n - 1, a });
+                    } else {   // every other game: the run ends only at a function
                     // no bound test (a state machine's index): the table runs up to the first routine it names. Ghidra often made
                     // instructions of the table itself (0x0037 0x00xx words read as ori.b ...): those do not end it -- only a real
                     // routine does (a function, or an odd / implausible offset) -- and they are cleared so the cases disassemble
@@ -332,6 +389,7 @@ public class SeedTables extends GhidraScript {
                         forced.add(t);                                       // a case of a real dispatch: code, even where Ghidra's
                     }                                                        // run from it bumps into wrong instructions (0x19A7C, test mode)
                     if (k > 0) clears.add(new long[] { table, table + 2L * k - 1, a });
+                    }
                     continue;
                 }
                 if ((ext & 0x100) == 0 || (ext & 0x40) != 0) continue;       // brief format, or no index
@@ -368,18 +426,33 @@ public class SeedTables extends GhidraScript {
             for (long[] c : clears) {
                 switchTables.put(c[0], c[1]);
                 Address t0 = toAddr(c[0]), t1 = toAddr(c[1]);
+                if (s21) {   // a wrong instruction that starts in the gap between the jmp and the table (Starblade 0x8338, a pad word) is cleared
+                    // with the table and that gap kept out too -- else the sweep after the rts decodes it again every round
+                    Instruction v0 = currentProgram.getListing().getInstructionContaining(t0);
+                    if (v0 != null && v0.getMinAddress().getOffset() < c[0] && v0.getMinAddress().getOffset() > c[2]) {
+                        switchTables.remove(c[0]); switchTables.put(v0.getMinAddress().getOffset(), c[1]);
+                    }
+                }
                 for (ghidra.program.model.symbol.Reference r : getReferencesFrom(toAddr(c[2])))   // Ghidra's guess at the jmp's target: the table
                     if (r.getToAddress().compareTo(t0) >= 0 && r.getToAddress().compareTo(t1) <= 0) removeReference(r);
                 for (Instruction v = currentProgram.getListing().getInstructionContaining(t0); v != null && v.getMinAddress().compareTo(t1) <= 0;
                      v = currentProgram.getListing().getInstructionAfter(v.getMaxAddress())) {
                     ghidra.program.model.listing.Function f = currentProgram.getFunctionManager().getFunctionAt(v.getAddress());
                     if (f != null) removeFunction(f);
+                    if (round >= 19 && System.getenv("SEEDTABLES_DEBUG") != null)   // a table run that keeps clearing code each round
+                        println(String.format("SeedTables: round %d: table %X-%X (jmp %X) clears %s", round, c[0], c[1], c[2], v.getMinAddress()));
                     currentProgram.getListing().clearCodeUnits(v.getMinAddress(), v.getMaxAddress(), false);
                     carved++;
                 }
             }
             for (long t : targets) if (seed(t)) added++;
-            for (long t : forced) if (currentProgram.getListing().getInstructionAt(toAddr(t)) == null && seed(t, true)) added++;
+            for (long t : forced) if (currentProgram.getListing().getInstructionAt(toAddr(t)) == null) {
+                if (seed(t, true)) added++;
+                else if (round == 1) {                                   // say why a table's case is still no code (the next trap would be there)
+                    java.util.Map.Entry<Long, Long> e = switchTables.floorEntry(t);
+                    println(String.format("SeedTables: case %X refused%s", t, inTable(t) ? String.format(" (inside the table %X-%X)", e.getKey(), e.getValue()) : " (carve failed)"));
+                }
+            }
             added += repair();
             for (int k = sweep(); k > 0; k = sweep()) added += k;
             added += pointers();

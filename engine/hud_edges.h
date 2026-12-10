@@ -37,6 +37,12 @@ typedef struct {
     bool bake_all_without_hud;               /* the per-frame cold-bake budget (engine/tex_bake.c) only while the HUD is up: the attract
                                               * demo's camera cuts bake in full (one longer frame at a cut) instead of drawing coarse
                                               * placeholders that sharpen over 6-12 frames -- Tokyo Wars' "buildings not fully drawn" */
+    const int *sprite_tiles; int n_sprite_tiles;  /* sprites with these tile numbers are part of a HUD panel and move too, whatever
+                                              * sprite_zmax says (Air Combat 22: the weapon bars beside the aircraft icon; its reticle and target
+                                              * markers are sprites at the same depth and must stay on the world) */
+    const int (*text_zones)[4]; int n_text_zones; /* text layer: only a piece lying wholly inside one of these rectangles (x0, y0, x1, y1 of the
+                                              * 640x480 frame) moves; NULL = every piece (the default). Air Combat 22's attract prompt ("INSERT 1
+                                              * MORE COIN", its Japanese line, CREDIT) is drawn over the flight HUD and must stay whole in the middle */
 } eng_hud_cfg;
 
 extern int g_eng_hud_edges_on;           /* 0 = keep the HUD in the 4:3 centre in widescreen (default 1) */
@@ -60,15 +66,25 @@ int  eng_hud_dx(double cx);
  * piece decided by the centre of its bounding box (a piece wider
  * than 400 px is a banner and stays). Call when the layer's pixels change. */
 void eng_hud_text_scan(const uint8_t *occ);
+void eng_hud_set_text_zones(const int (*zones)[4], int n);   /* see eng_hud_cfg.text_zones; set before the scan */
+/* PUSH ZONES: a piece lying wholly inside one of these rectangles (x0, y0, x1, y1 of the 640x480 frame) goes to the side `dir` (+1 right,
+ * -1 left) even from inside the middle's dead zone, or (dir 0) stays where the game put it even outside it -- counters a game wants kept
+ * together in the middle (Ridge Racer's TIME and POSITION "13 / 13"). NULL = none. Set before the scan */
+void eng_hud_set_text_push(const int (*zones)[5], int n);
 void eng_hud_text_scan_rgba(const uint8_t *rgba);      /* the same, from 640x480 RGBA (alpha byte) */
 /* Draw the layer texture `tex` (640x480, bound by the caller through glBindTexture with the state the caller wants) cell run by cell run,
  * each piece at its shifted place. Only when g_eng_hud_e != 0 and a scan exists. */
 void eng_hud_text_draw(void);
+/* How far the text-layer pixel at (x, y) of the 640x480 frame is drawn from its place (0 when nothing moves). */
+int  eng_hud_text_px_dx(int x, int y);
 
 /* POLYGONS. eng_hud_quads_scan(buf, n) lists the sub-window viewports of the frame's quads; eng_hud_quad_dx(q) is how far one quad
  * moves. hud_band: the priority band (zsort bits 23:21) a game's own screen-space polygons are in, or -1 for none. Install
  * eng_hud_quad_dx as g_eng_quad_dx (engine/quad_gl.h). */
 void eng_hud_quads_scan(const geo_quad *buf, int n, int hud_band, bool zero_depth);
+/* A game's own test for a full-frame HUD polygon the band and depth rules miss (Ridge Racer: the map and the tacho needle are models in
+ * the world's band at a small depth): non-zero = HUD. NULL = none. Used by eng_hud_quad_dx and eng_hud_quad_piece */
+extern int (*g_eng_hud_quad_is_hud)(const geo_quad *q);
 int  eng_hud_quad_dx(const geo_quad *q);
 int  eng_hud_quad_piece(const geo_quad *q);   /* 1 = a screen-space HUD polygon (stays sharp under the 3D texture filter) */
 #endif

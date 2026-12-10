@@ -2,6 +2,10 @@
 #include "rr_game.h"
 #include "rr_lifted.h"
 
+/* widescreen HUD: the "namco" logo on the rear-view mirror's frame (text cells 10..15 of row 1, tiles F2DC..F2E1: x 160..256) stays with
+ * the mirror, in the middle, instead of going left with TIME */
+static const int rave_hud_push[][5] = { { 152, 8, 264, 40, 0 } };
+
 static const rr_game_t rave = {
     .name = "raverace", .title = "Rave Racer", .log_file = "raveracer.log", .cfg_file = "rr_controls.cfg", .nv_file = "rr_eeprom.nv", .entry = L_4000, .autosetup = 1,
     .prg = { "rv2_prguub.6d", "rv2_prgumb.8d", "rv2_prglmb.2d", "rv2_prgllb.4d" },
@@ -16,6 +20,8 @@ static const rr_game_t rave = {
     .gamma = { "rr1gam.2d", "rr1gam.3d", "rr1gam.4d" },
     .eeprom = "rv1eeprm.9e",
     .keycus_off = -1,
+    .hud_push = rave_hud_push, .n_hud_push = 1,
+    .crack_fill = 0.75f,                                        /* the road's hairline seams above 640x480 (rr_game.h) */
     .steer_add = 32, .gas_add = 992, .brake_add = 3008,
     .inputs_idle = 0xFEFF, .steer_min = 0x280, .steer_max = 0xD80, .gas_max = 0x610, .brake_max = 0x610, .gas_delta = 160, .brake_delta = 160,
     .spin_pc = 0x452D, .spin_op = 0x2000,

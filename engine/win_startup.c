@@ -1,6 +1,8 @@
 /* win_startup.c -- see win_startup.h. */
 #ifdef _WIN32
 #include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
 #include <io.h>
 #include <direct.h>
 #include <wchar.h>
@@ -18,6 +20,10 @@ void eng_win_startup(const char *logname)
     }
     /* both streams into the log. A GUI program started from Explorer has no stderr at all, so it is opened here rather than
      * _dup2'd onto: a stream that started without a handle stays broken (the log only got stdout). Append, so the two interleave. */
+    if (!getenv("N22_LOG_APPEND")) {                 /* the last run's log kept as <name>.prev.log: a run that froze and was killed is not lost */
+        char prev[300]; snprintf(prev, sizeof prev, "%.*s.prev.log", (int)(strlen(logname) > 4 ? strlen(logname) - 4 : strlen(logname)), logname);
+        remove(prev); rename(logname, prev);
+    }
     FILE *t = getenv("N22_LOG_APPEND") ? NULL : fopen(logname, "w");     /* (a restart by the link's safety net: the log goes on) */
     if (t) fclose(t);
     if (freopen(logname, "a", stdout)) setvbuf(stdout, NULL, _IONBF, 0);

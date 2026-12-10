@@ -21,7 +21,7 @@
 #include <stdbool.h>
 
 #define LNK_MAX_NODES 8
-#define LNK_MAX_WORDS 512                   /* the longest frame the chip may send */
+#define LNK_MAX_WORDS 2048                  /* the longest frame the chip may send (2048: a Driver's Eyes centre board frame is up to ~1730 words) */
 
 typedef struct {
     int      id, nodes, base_port;

@@ -7,30 +7,26 @@
 #include "eng_display.h"
 #include "tex_bake.h"
 #include "eng_cfg.h"
+#include "eng_modeguard.h"
 
 #define BASE_W 640
 #define BASE_H 480
 
 eng_display_t g_eng_disp = { 0, 0, 2, 640, 480, 1, 0, 100 };
+bool g_eng_disp_adjust;
 int g_eng_disp_native_default;   /* a game whose board is not 640x480 (Cyber Sled: 496x480) sets it: no saved resolution = native */
 static SDL_Window *win;
 static void (*volume_hook)(int);
 
-static const struct { int w, h; } res_list[] = {
-    { 640, 480 }, { 0, 0 },                                 /* the board; native (window pixels) */
-    { 800, 600 }, { 960, 720 }, { 1024, 768 }, { 1280, 960 }, { 1440, 1080 }, { 1600, 1200 }, { 1920, 1440 },
-    { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 },
-    { 1280, 800 }, { 1920, 1200 }, { 2560, 1080 }, { 3440, 1440 },
-};
-#define NRES ((int)(sizeof res_list / sizeof res_list[0]))
+#include "eng_reslist.h"   /* the resolutions: the presets plus the display's own modes (custom ones too) */
 static const char *winmode_name[3] = { "Windowed", "Fullscreen (desktop)", "Fullscreen (exclusive)" };
 static const char *aspect_cfg[4]   = { "stretch", "4:3", "8:7", "16:9" };
 static const char *aspect_name_[4] = { "Stretch to window", "4:3", "8:7", "16:9" };
 static const char *scaling_cfg[3]  = { "smooth", "sharp", "integer" };
 static const char *scaling_name_[3] = { "Smooth", "Sharp", "Integer" };
 
-int  eng_disp_res_count(void) { return NRES; }
-void eng_disp_res_get(int i, int *w, int *h) { if (i < 0 || i >= NRES) i = 0; *w = res_list[i].w; *h = res_list[i].h; }
+int  eng_disp_res_count(void) { const eng_res_t *l; return eng_res_list(win, &l); }
+void eng_disp_res_get(int i, int *w, int *h) { const eng_res_t *l; const int n = eng_res_list(win, &l); if (i < 0 || i >= n) i = 0; *w = l[i].w; *h = l[i].h; }
 void eng_disp_res_label(int w, int h, char *out, size_t n)
 {
     if (h <= 0) snprintf(out, n, "Native (window size)");
@@ -105,22 +101,37 @@ SDL_Rect eng_disp_picture_rect(int bw, int bh)
 bool eng_disp_sharp(void) { return g_eng_disp.scaling != 0; }
 
 /* ---- applying the window mode ---------------------------------------------- */
-static void apply_window(void)
+bool g_eng_disp_fixed_window, g_eng_disp_no_wide;
+static void apply_window_(int from_menu)
 {
-    if (!win) return;
+    if (!win || g_eng_disp_fixed_window) return;
+    eng_mg_cancel();
     if (g_eng_disp.winmode < 0 || g_eng_disp.winmode > 2) g_eng_disp.winmode = 0;
     if (g_eng_disp.winmode == 2) {
         /* EXCLUSIVE: switch the monitor to the mode nearest the chosen resolution (native: the desktop's own) */
         int disp = SDL_GetWindowDisplayIndex(win); if (disp < 0) disp = 0;
         SDL_DisplayMode want = { 0, g_eng_disp.res_w, g_eng_disp.res_h, 0, 0 }, got;
         if (g_eng_disp.res_h <= 0 || !SDL_GetClosestDisplayMode(disp, &want, &got)) SDL_GetDesktopDisplayMode(disp, &got);
+        char id[ENG_MG_IDLEN]; eng_mg_id(disp, &got, id);
+        const char *kept = eng_cfg_get("exclusive_ok");
+        const bool known = kept && !strcmp(kept, id);
+        if (!known && !from_menu && kept && *kept) {     /* kept on another monitor (or signal): not tried here */
+            fprintf(stderr, "[DISPLAY] exclusive %dx%d was not kept on this monitor (%s, kept: %s): borderless full screen\n", got.w, got.h, id, kept);
+            g_eng_disp.winmode = 1;
+            SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+            SDL_ShowCursor(SDL_DISABLE);
+            return;
+        }
         SDL_SetWindowFullscreen(win, 0);
         SDL_SetWindowDisplayMode(win, &got);
         if (SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN) != 0) {
             fprintf(stderr, "[DISPLAY] exclusive %dx%d failed (%s), using desktop fullscreen\n", got.w, got.h, SDL_GetError());
             g_eng_disp.winmode = 1;
             SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
-        } else fprintf(stderr, "[DISPLAY] exclusive fullscreen %dx%d @ %d Hz\n", got.w, got.h, got.refresh_rate);
+        } else {
+            fprintf(stderr, "[DISPLAY] exclusive fullscreen %dx%d @ %d Hz%s\n", got.w, got.h, got.refresh_rate, known ? "" : ": Y keeps it");
+            if (!known) eng_mg_ask(from_menu);
+        }
     } else SDL_SetWindowFullscreen(win, g_eng_disp.winmode ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     SDL_ShowCursor(g_eng_disp.winmode ? SDL_DISABLE : SDL_ENABLE);
     if (!g_eng_disp.winmode) {                          /* back to the chosen window size, centred */
@@ -128,8 +139,38 @@ static void apply_window(void)
         const int k = g_eng_disp.scale < ms ? g_eng_disp.scale : ms;
         if (k != g_eng_disp.scale) fprintf(stderr, "[DISPLAY] %dx does not fit this display; using %dx\n", g_eng_disp.scale, k);
         SDL_SetWindowSize(win, eng_disp_win_w(k), eng_disp_win_h(k));
-        SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        { const int dp = SDL_GetWindowDisplayIndex(win) > 0 ? SDL_GetWindowDisplayIndex(win) : 0;   /* centred on the monitor it is on */
+          SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED_DISPLAY(dp), SDL_WINDOWPOS_CENTERED_DISPLAY(dp)); }
     }
+}
+
+static void apply_window(void) { apply_window_(1); }
+
+static void save_winmode(void)
+{
+    eng_cfg_set_int("window_mode", g_eng_disp.winmode);
+    eng_cfg_set_int("fullscreen", g_eng_disp.winmode ? 1 : 0);
+}
+/* every window frame: a new exclusive mode is kept or given up (eng_modeguard.h). The line to show while it waits, else NULL */
+const char *eng_disp_guard(void)
+{
+    const int st = eng_mg_poll();
+    if (st == ENG_MG_KEEP) {
+        SDL_DisplayMode m; char id[ENG_MG_IDLEN];
+        if (win && SDL_GetWindowDisplayMode(win, &m) == 0) {
+            eng_mg_id(SDL_GetWindowDisplayIndex(win), &m, id);
+            eng_cfg_set("exclusive_ok", id);
+            fprintf(stderr, "[DISPLAY] kept: %s\n", id);
+        }
+        save_winmode();
+    } else if (st == ENG_MG_REVERT) {
+        fprintf(stderr, "[DISPLAY] not kept: borderless full screen\n");
+        const int menu = eng_mg_menu;
+        g_eng_disp.winmode = 1;
+        apply_window();
+        if (menu) save_winmode();                        /* (at start-up the saved choice stays as it was) */
+    }
+    return st == ENG_MG_WAIT ? eng_mg_text : NULL;
 }
 
 /* ---- loading ---------------------------------------------------------------- */
@@ -137,7 +178,7 @@ void eng_disp_load(const char *cfg_path, int scale, bool fullscreen)
 {
     eng_cfg_load(cfg_path);
     eng_display_t *d = &g_eng_disp;
-    d->wide = eng_cfg_int("widescreen", 0) != 0;
+    d->wide = eng_cfg_int("widescreen", 0) != 0 && !g_eng_disp_no_wide;
     d->winmode = eng_cfg_int("window_mode", eng_cfg_int("fullscreen", 0) ? 1 : 0);
     if (d->winmode < 0 || d->winmode > 2) d->winmode = 0;
     d->scale = eng_cfg_int("window_scale", 2);
@@ -173,12 +214,18 @@ void eng_disp_load(const char *cfg_path, int scale, bool fullscreen)
       d->fx_filter = fx && (!strncmp(fx, "on", 2) || atoi(fx) == 1);
       g_eng_fx_filter_setting = d->fx_filter; }
     d->fps = eng_vsync_rate_valid(eng_cfg_int("frame_rate", ENG_VSYNC_DEFAULT));
+    d->brightness = eng_cfg_int("brightness", 0);
+    d->contrast = eng_cfg_int("contrast", 0);
+    if (getenv("ENG_BRIGHTNESS")) d->brightness = atoi(getenv("ENG_BRIGHTNESS"));     /* tests: without touching the cfg */
+    if (getenv("ENG_CONTRAST")) d->contrast = atoi(getenv("ENG_CONTRAST"));
+    if (d->brightness < -50 || d->brightness > 50) d->brightness = 0;
+    if (d->contrast < -50 || d->contrast > 50) d->contrast = 0;
     d->volume = eng_cfg_int("volume", 100);
     if (d->volume < 0) d->volume = 0;
     if (d->volume > 100) d->volume = 100;
     if (scale > 0) d->scale = scale > 4 ? 4 : scale;             /* --window N overrides the saved size */
     if (fullscreen && !d->winmode) d->winmode = 1;
-    if (getenv("ENG_WIDESCREEN")) d->wide = atoi(getenv("ENG_WIDESCREEN")) != 0;   /* tests: force it without touching the cfg */
+    if (getenv("ENG_WIDESCREEN")) d->wide = atoi(getenv("ENG_WIDESCREEN")) != 0 && !g_eng_disp_no_wide;   /* tests: force it without touching the cfg */
     { const char *e = getenv("ENG_RESOLUTION"); int w, h;                               /* tests: a render size without touching the cfg */
       if (e && sscanf(e, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) { d->res_w = w; d->res_h = h; } }
 }
@@ -186,7 +233,7 @@ void eng_disp_load(const char *cfg_path, int scale, bool fullscreen)
 void eng_disp_attach(SDL_Window *w)
 {
     win = w;
-    if (g_eng_disp.winmode == 2) apply_window();                                  /* exclusive: set the mode */
+    if (g_eng_disp.winmode == 2) apply_window_(0);                                /* exclusive: set the mode */
     else if (!g_eng_disp.winmode && g_eng_disp.scale > max_scale()) apply_window();   /* too big for this display: shrink */
     if (g_eng_disp.winmode) SDL_ShowCursor(SDL_DISABLE);
     if (volume_hook) volume_hook(g_eng_disp.volume);
@@ -195,14 +242,15 @@ void eng_disp_attach(SDL_Window *w)
 /* ---- the setters the menu drives: apply, and save ---------------------------- */
 void eng_disp_set_winmode(int m)
 {
+    if (g_eng_disp_fixed_window) return;
     g_eng_disp.winmode = m < 0 ? 0 : m > 2 ? 2 : m;
     apply_window();
-    eng_cfg_set_int("window_mode", g_eng_disp.winmode);
-    eng_cfg_set_int("fullscreen", g_eng_disp.winmode ? 1 : 0);
+    if (!eng_mg_until) save_winmode();                   /* a new exclusive mode: once it is kept */
 }
 void eng_disp_toggle_fullscreen(void) { eng_disp_set_winmode(g_eng_disp.winmode ? 0 : 1); }
 void eng_disp_set_scale(int k)
 {
+    if (g_eng_disp_fixed_window) return;
     g_eng_disp.scale = k < 1 ? 1 : k > 4 ? 4 : k;
     eng_cfg_set_int("window_scale", g_eng_disp.scale);
     if (!g_eng_disp.winmode) apply_window();
@@ -211,7 +259,7 @@ void eng_disp_set_res(int w, int h)
 {
     g_eng_disp.res_w = w; g_eng_disp.res_h = h;
     /* a wide resolution is what widescreen is for */
-    if (h > 0 && w * 3 > h * 4 + 8 && !g_eng_disp.wide) { g_eng_disp.wide = 1; eng_cfg_set("widescreen", "1"); }
+    if (h > 0 && w * 3 > h * 4 + 8 && !g_eng_disp.wide && !g_eng_disp_no_wide) { g_eng_disp.wide = 1; eng_cfg_set("widescreen", "1"); }
     char v[24];
     if (h <= 0) snprintf(v, sizeof v, "native"); else snprintf(v, sizeof v, "%dx%d", w, h);
     eng_cfg_set("resolution", v);
@@ -231,6 +279,16 @@ void eng_disp_set_crosshair(int on)
     eng_cfg_set("crosshair", g_eng_disp.crosshair ? "1" : "0");
 }
 
+void eng_disp_set_brightness(int v)
+{
+    g_eng_disp.brightness = v < -50 ? -50 : v > 50 ? 50 : v;
+    eng_cfg_set_int("brightness", g_eng_disp.brightness);
+}
+void eng_disp_set_contrast(int v)
+{
+    g_eng_disp.contrast = v < -50 ? -50 : v > 50 ? 50 : v;
+    eng_cfg_set_int("contrast", g_eng_disp.contrast);
+}
 void eng_disp_set_texfilter(int mode)
 {
     static const char *const nm[5] = { "off", "bilinear", "sharp", "trilinear", "sharp-trilinear" };
@@ -268,7 +326,7 @@ void eng_disp_cycle_gun_border(void)
 
 void eng_disp_set_wide(int on)
 {
-    g_eng_disp.wide = on != 0;
+    g_eng_disp.wide = on != 0 && !g_eng_disp_no_wide;
     eng_cfg_set("widescreen", g_eng_disp.wide ? "1" : "0");
     if (!g_eng_disp.winmode) apply_window();              /* a window takes the new shape */
 }

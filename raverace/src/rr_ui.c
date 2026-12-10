@@ -1,17 +1,11 @@
 /*
- * rr_ui.c -- the menu (Escape, or pad Start): Nuklear, as in Prop Cycle.
+ * rr_ui.c -- the menu (Escape, pad R3 or Start held): Nuklear. namco2x-experimental: the console-style menu of
+ * engine/eng_console.h -- a screen over the paused game, the pages (Game / Display / Audio / Controls / Record / Network /
+ * Online / Debug) as categories down the left, the chosen page's rows on the right, its notes under them.
  *
- * One panel over the paused game, with the pages Prop Cycle's menu bar has
- * that apply here -- File / Display / Audio / Controls / Record -- as tabs
- * across the top and one row per setting. It works entirely from the
- * KEYBOARD or a PAD as well as the mouse (a popup menu bar needs a mouse click
- * to open, so this is a tabbed panel instead):
- *
- *   Up/Down       move between rows (above the first row: the tab strip)
- *   Left/Right    change the value (on the tab strip: switch page)
- *   Enter/Space   select / toggle / step the value
- *   Tab, PgUp/PgDn, pad LB/RB   switch page from anywhere
- *   Esc, Backspace (pad B / Start)   close (our fork: Esc never quits the game; File > Exit does)
+ *   pad    D-pad / left stick move (held: repeat), A select, B back (on the categories: close), LB / RB category, R3 / Start close
+ *   keys   arrows, Enter / Space select, Backspace back, Esc close, Tab / PgUp / PgDn category
+ *   mouse  click a category or a row (the arrows step a value, the volume bar can be dragged), the wheel scrolls
  *
  * Every change goes through the host's setters (rr_host.c), which apply it and
  * save it to rr_controls.cfg at once.
@@ -39,6 +33,7 @@
 #include "../../third_party/nuklear_sdl_gl2.h"  /* Prop Cycle's backend: the window is OpenGL */
 #include "../../engine/eng_nk_style.h"
 #include "../../engine/eng_nk_click.h"
+#include "../../engine/eng_console.h"   /* the console-style menu (namco2x-experimental) */
 
 #include "rr_ui.h"
 #include "rr_game.h"
@@ -51,7 +46,7 @@
 
 static struct nk_context *ctx;
 static SDL_Window *uwin;
-static bool open_, quit_req;
+static bool open_, quit_req, restart_req;
 static int rebinding = -1;             /* the action waiting for a key, or -1 */
 static int editing = -1;               /* the Online page's text row being edited (O_SERVER/O_NAME), or -1 */
 static char edit_buf[128];             /* its text while editing */
@@ -68,20 +63,20 @@ static bool was_session;               /* GO edge detector: close the menu when 
 static float ui_scale = 1.0f;          /* drawable pixels per window unit (HiDPI) */
 
 enum { T_FILE, T_DISPLAY, T_AUDIO, T_CONTROLS, T_RECORD, T_NETWORK, T_ONLINE, T_DEBUG, T_N };
-static const char *tab_name[T_N] = { "File", "Display", "Audio", "Controls", "Record", "Network", "Online", "Debug" };   /* Network: our link (engine/link_host.c, link.cfg); Online: the author's online play (rr_net.c) */
+static const char *tab_name[T_N] = { "Game", "Display", "Audio", "Controls", "Record", "Network", "Online", "Debug" };   /* Network: our link (engine/link_host.c, link.cfg); Online: the author's online play (rr_net.c) */
 /* the Debug page only for a game whose table lists developer screens (rr_game.h rr_debug_t) */
 static bool tab_shown(int t)
 {
+    if ((t == T_NETWORK || t == T_ONLINE) && g_rr_game->no_link) return false;   /* a one-cabinet game: no link play, no online play */
     if (t == T_ONLINE) return !link_host_arcade_mode();    /* arcade mode (link.cfg): the Arcade LAN only, no online play in the menu */
     return t != T_DEBUG || (g_rr_game->debug && g_rr_game->ndebug > 0 && !link_host_arcade_mode());   /* (developer screens: arcade mode off only) */
 }
-static int tab = T_DISPLAY;
-static int row = 0;                    /* -1 = the tab strip */
-static bool kb_moved;                  /* keep the selected row in view after a key */
+#define tab ecm_tab                     /* the page and its selected row: the console menu's (engine/eng_console.h) */
+#define row ecm_row
 
 /* ---- the rows ------------------------------------------------------------- */
 enum { D_WIDE, D_DRAW, D_MODE, D_SIZE, D_RES, D_ASPECT, D_SCALING, D_HUD, D_FPS, D_TIMING, D_TEXF, D_ANISO, D_FX, D_N };   /* D_FX last: only a game with fx_tex shows it */
-enum { C_FREEPLAY, C_FFB, C_FFB_DIR, C_FFB_KEEP, C_FFB_LOG, C_STICK, C_CAR, C_FIXED = C_CAR };   /* the Controls page's rows before the bindings */
+enum { C_FREEPLAY, C_FFB, C_FFB_DIR, C_FFB_KEEP, C_FFB_LOG, C_STICK, C_CAMMSG, C_CAR, C_FIXED = C_CAR };   /* C_CAMMSG: a game with extra cameras only */   /* the Controls page's rows before the bindings */
 #define C_RAW (C_FIXED + (g_rr_game->ncars > 0))               /* + Car, for a game that lists its cars (rr_game_t.cars) */
 /* the rows this game shows: no FFB rows and no Stick steering for twin sticks (Cyber Commando: no wheel); "FFB log" never (a developer's) */
 static int c_vis[C_CAR + 1], c_nvis = -1;
@@ -91,6 +86,7 @@ static int c_count(void)
     c_nvis = 0;
     for (int r = 0; r < C_RAW; r++) {
         if (r == C_FFB_LOG) continue;
+        if (r == C_CAMMSG && !g_rr_game->ncams) continue;
         if (g_rr_game->twin_stick && (r == C_FFB || r == C_FFB_DIR || r == C_FFB_KEEP || r == C_STICK)) continue;
         c_vis[c_nvis++] = r;
     }
@@ -116,9 +112,9 @@ static int n_ts(void) { return g_rr_game->twin_stick ? ts_count() + 1 : 0; }    
 static int nrows(int t)
 {
     switch (t) {
-    case T_FILE: return 4;
+    case T_FILE: return 5;
     case T_DISPLAY: return g_rr_game->n_fx_tex ? D_N : D_FX;
-    case T_AUDIO: return 2;                 /* Volume, then the volume boxes (our fork: a row for the keys) */
+    case T_AUDIO: return 1;                 /* Volume (drawn as a bar) */
     case T_CONTROLS: return C_N + n_acts() + n_ts();
     case T_RECORD: return 1;
     case T_NETWORK: return link_page_rows();
@@ -154,7 +150,7 @@ static void row_text(int t, int r, char *label, size_t ln, char *value, size_t v
     case T_FILE:
         if (r == 1) snprintf(label, ln, "Test mode: %s", rr_host_test_on() ? "ON" : "OFF");
         else if (r == 2) snprintf(label, ln, "Service button (press)");
-        else snprintf(label, ln, "%s", r == 0 ? "Resume" : "Exit");
+        else snprintf(label, ln, "%s", r == 0 ? "Resume" : r == 3 ? "Restart" : "Exit");
         break;
     case T_DISPLAY:
         switch (r) {
@@ -180,15 +176,12 @@ static void row_text(int t, int r, char *label, size_t ln, char *value, size_t v
         case D_ANISO:   snprintf(label, ln, "Anisotropic filter");
                         if (g_cfg_texaniso) snprintf(value, vn, "%dx", g_cfg_texaniso); else snprintf(value, vn, "Off");
                         break;
-        case D_FPS:     snprintf(label, ln, "Frame rate"); snprintf(value, vn, "%s", eng_vsync_rate_name(g_cfg_fps)); break;
+        case D_FPS:     snprintf(label, ln, "Screen refresh"); snprintf(value, vn, "%s", eng_vsync_rate_name(g_cfg_fps)); break;
         case D_TIMING:  snprintf(label, ln, "Frame timing"); link_timing_text(value, vn); break;   /* (link.cfg timing=) */
         case D_HUD:     { extern int g_eng_hud_edges_on; snprintf(label, ln, "Widescreen HUD"); snprintf(value, vn, "%s", g_eng_hud_edges_on ? "at the screen edges" : "original (4:3 centre)"); break; }
         }
         break;
-    case T_AUDIO:
-        if (r == 1) snprintf(label, ln, "Volume boxes");
-        else { snprintf(label, ln, "Volume"); snprintf(value, vn, "%d%%", g_cfg_volume); }
-        break;
+    case T_AUDIO: snprintf(label, ln, "Volume"); snprintf(value, vn, "%d%%", g_cfg_volume); break;
     case T_CONTROLS:
         r = c_raw(r);                                               /* (from here on: the C_ numbers, the bindings after C_RAW) */
         if (r == C_FREEPLAY) { snprintf(label, ln, "Free play"); snprintf(value, vn, "%s", rr_hw_freeplay() ? "ON" : "OFF (coins)"); }
@@ -201,6 +194,7 @@ static void row_text(int t, int r, char *label, size_t ln, char *value, size_t v
         else if (r == C_FFB_KEEP) { snprintf(label, ln, "FFB keep-alive restart"); snprintf(value, vn, "%s", eng_ffb_restart() ? "ON (every second)" : "OFF (only when stopped)"); }   /* GitHub #73 */
         else if (r == C_FFB_LOG) { snprintf(label, ln, "FFB log"); snprintf(value, vn, "%s", eng_ffb_log() ? "ON (once a second, to the log)" : "OFF"); }
         else if (r == C_STICK) { snprintf(label, ln, "Stick steering"); snprintf(value, vn, "%s", g_stick_steer_name[g_cfg_stick_steer]); }   /* GitHub #42 */
+        else if (r == C_CAMMSG) { extern int g_cfg_cam_msg; snprintf(label, ln, "Camera change message"); snprintf(value, vn, "%s", g_cfg_cam_msg ? "ON (shown at the bottom)" : "OFF"); }
         else if (r == C_CAR && g_rr_game->ncars > 0) {
             const int c = g_rr_game->car_get ? g_rr_game->car_get() : 0;
             snprintf(label, ln, "Car"); snprintf(value, vn, "%d %s", c + 1, c >= 0 && c < g_rr_game->ncars ? g_rr_game->cars[c] : "?");
@@ -302,6 +296,7 @@ static void row_change(int t, int r, int dir)
         else if (dir == 0) {
             if (r == 0) close_menu();
             else if (r == 2) { rr_host_service_pulse(); close_menu(); }
+            else if (r == 3) { restart_req = true; quit_req = true; }   /* power-cycle: the same program again (rr_main.c) */
             else quit_req = true;
         }
         break;
@@ -329,7 +324,6 @@ static void row_change(int t, int r, int dir)
         }
         break;
     case T_AUDIO: {
-        if (r == 1) { const int b = eng_vol_box_key(dir, g_cfg_volume); if (b >= 0) rr_host_set_volume(b); break; }   /* Left / Right pick a box, Enter sets it */
         int v = g_cfg_volume + (dir ? dir * 5 : 10);
         if (v > 100) v = dir ? 100 : 0;                     /* Enter wraps 100 -> mute */
         if (v < 0) v = 0;
@@ -343,6 +337,8 @@ static void row_change(int t, int r, int dir)
         else if (r == C_FFB_KEEP) rr_host_set_ffb_restart(!eng_ffb_restart());
         else if (r == C_FFB_LOG) rr_host_set_ffb_log(!eng_ffb_log());
         else if (r == C_STICK) rr_host_set_stick_steer(dir ? g_cfg_stick_steer + dir : g_cfg_stick_steer + 1);   /* left/right step, Enter cycles */
+        else if (r == C_CAMMSG) { extern int g_cfg_cam_msg; g_cfg_cam_msg = !g_cfg_cam_msg;
+                                  rr_input_set_option(g_rr_game->cfg_file, "camera_msg", g_cfg_cam_msg ? "1" : "0"); }
         else if (r == C_CAR && g_rr_game->ncars > 0) {
             const int n = g_rr_game->ncars, c = g_rr_game->car_get ? g_rr_game->car_get() : 0;
             rr_host_set_car(((dir ? c + dir : c + 1) % n + n) % n);                                       /* left/right step, Enter cycles */
@@ -395,14 +391,9 @@ bool rr_ui_init(SDL_Window *win)
     SDL_GL_GetDrawableSize(win, &ow, &oh);
     ui_scale = ww > 0 ? (float)ow / ww : 1.0f;
     if (ui_scale < 1.0f) ui_scale = 1.0f;
-    struct nk_font_atlas *atlas;
-    struct nk_font_config cfg = nk_font_config(0);
-    nk_sdl_font_stash_begin(&atlas);
-    struct nk_font *font = nk_font_atlas_add_default(atlas, 15 * ui_scale, &cfg);
-    nk_sdl_font_stash_end();
-    font->handle.height /= ui_scale;
-    nk_style_set_font(ctx, &font->handle);
+    ecm_init(ctx, win, g_rr_game->title, 15);       /* the fonts: the classic one (the dialogs, the chat) and the menu's */
     eng_nk_style_highlight(ctx);
+    tab = T_FILE; row = 0;
     return true;
 }
 void rr_ui_shutdown(void) { if (ctx) nk_sdl_shutdown(); ctx = NULL; }
@@ -468,29 +459,28 @@ static void chat_overlay(int ww, int wh)
     nk_end(ctx);
 }
 bool rr_ui_quit_requested(void) { return quit_req; }
-void rr_ui_set_open(bool on) { if (!on) { close_menu(); return; } open_ = true; rebinding = -1; if (row >= nrows(tab)) row = 0; }
+bool rr_ui_restart_requested(void) { return restart_req; }
+void rr_ui_cancel_quit(void) { quit_req = restart_req = false; open_ = false; }
+static const ecm_ops menu_ops;
+void rr_ui_set_open(bool on) { if (!on) { close_menu(); return; } if (!open_) ecm_open(&menu_ops); open_ = true; rebinding = -1; if (row >= nrows(tab)) row = 0; }
 void rr_ui_input_begin(void) { if (ctx) { nk_input_begin(ctx); nkc_begin(); } }
 void rr_ui_input_end(void)   { if (ctx) nk_input_end(ctx); }
 
-/* one navigation step from the keyboard, a pad or a hat */
-enum { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK, K_TABPREV, K_TABNEXT, K_EXIT };
-static void nav(int k)
+/* THE PAGES as the console-style menu reads them (engine/eng_console.h) */
+static int o_npages(void) { return T_N; }
+static const char *o_name(int t) { return tab_name[t]; }
+static void o_text(int t, int r, char *l, size_t ln, char *v, size_t vn) { *l = 0; *v = 0; row_text(t, r, l, ln, v, vn); }
+static void o_notes(int t, int r, void (*line)(const char *fmt, ...));
+static bool o_bar(int t, int r, float *f) { if (t != T_AUDIO || r != 0) return false; *f = g_cfg_volume / 100.f; return true; }
+static void o_bar_set(int t, int r, float f) { if (t == T_AUDIO && r == 0) { const int v = (int)(f * 100 + 0.5f); if (v != g_cfg_volume) rr_host_set_volume(v); } }
+static const char *o_confirm(int t, int r, const char **d)
 {
-    const int n = nrows(tab);
-    if (k == K_EXIT) { if (newroom_open || dlg_open) k = K_BACK; else { quit_req = true; return; } }   /* Esc twice = exit (a dialog: Esc closes it) */
-    if (dlg_open && k != K_BACK) return;             /* the Online play window is mouse/touch; Esc/B closes it */
-    switch (k) {
-    case K_UP:    row = row <= -1 ? n - 1 : row - 1; break;
-    case K_DOWN:  row = row >= n - 1 ? -1 : row + 1; break;
-    case K_LEFT:  if (row < 0) tab = cyc_tab(tab, -1); else if (has_value(tab, row)) row_change(tab, row, -1); break;
-    case K_RIGHT: if (row < 0) tab = cyc_tab(tab, +1); else if (has_value(tab, row)) row_change(tab, row, +1); break;
-    case K_OK:    if (row < 0) row = 0; else row_change(tab, row, 0); break;
-    case K_BACK:  if (newroom_open) { newroom_open = false; stop_edit(); } else if (dlg_open) { dlg_open = false; stop_edit(); } else close_menu(); break;
-    case K_TABPREV: tab = cyc_tab(tab, -1); row = 0; break;
-    case K_TABNEXT: tab = cyc_tab(tab, +1); row = 0; break;
-    }
-    if (row >= nrows(tab)) row = nrows(tab) - 1;
+    if (t != T_FILE || r != 4) return NULL;
+    *d = "The program closes. Your settings are saved.";
+    return "Exit the game?";
 }
+static bool o_busy(void) { return editing >= 0 || rebinding >= 0 || (g_rr_game->twin_stick && ts_capturing() >= 0) || link_page_editing() || dlg_open || newroom_open; }
+static const ecm_ops menu_ops = { o_npages, tab_shown, o_name, nrows, o_text, has_value, row_enabled, row_change, o_notes, o_bar, o_bar_set, o_confirm, close_menu, o_busy };
 
 bool rr_ui_event(SDL_Event *e)
 {
@@ -535,53 +525,21 @@ bool rr_ui_event(SDL_Event *e)
         if (e->type == SDL_KEYDOWN) link_page_type(e->key.keysym.scancode);
         return true;
     }
-    int k = -1;
-    if (e->type == SDL_KEYDOWN) {
-        const bool rep = e->key.repeat;                  /* held arrows repeat; the rest do not */
-        switch (e->key.keysym.scancode) {
-        case SDL_SCANCODE_UP: k = K_UP; break;
-        case SDL_SCANCODE_DOWN: k = K_DOWN; break;
-        case SDL_SCANCODE_LEFT: k = K_LEFT; break;
-        case SDL_SCANCODE_RIGHT: k = K_RIGHT; break;
-        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: if (!rep) k = K_OK; break;
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: if (!rep) k = K_BACK; break;   /* Esc closes the menu (our fork: never quits -- File > Exit does) */
-        case SDL_SCANCODE_TAB: if (!rep) k = (e->key.keysym.mod & KMOD_SHIFT) ? K_TABPREV : K_TABNEXT; break;
-        case SDL_SCANCODE_PAGEUP: if (!rep) k = K_TABPREV; break;
-        case SDL_SCANCODE_PAGEDOWN: if (!rep) k = K_TABNEXT; break;
-        default: break;
-        }
-    } else if (e->type == SDL_CONTROLLERBUTTONDOWN) {
-        switch (e->cbutton.button) {
-        case SDL_CONTROLLER_BUTTON_DPAD_UP: k = K_UP; break;
-        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: k = K_DOWN; break;
-        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: k = K_LEFT; break;
-        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: k = K_RIGHT; break;
-        case SDL_CONTROLLER_BUTTON_A: k = K_OK; break;
-        case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START: case SDL_CONTROLLER_BUTTON_RIGHTSTICK: k = K_BACK; break;
-        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: k = K_TABPREV; break;
-        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: k = K_TABNEXT; break;
-        default: break;
-        }
-    } else if (e->type == SDL_JOYHATMOTION && !SDL_GameControllerFromInstanceID(e->jhat.which)) {   /* raw sticks: the hat navigates
-                                                         * (a game controller's D-pad is also its joystick's hat: one press, one step) */
-        if (e->jhat.value & SDL_HAT_UP) k = K_UP; else if (e->jhat.value & SDL_HAT_DOWN) k = K_DOWN;
-        else if (e->jhat.value & SDL_HAT_LEFT) k = K_LEFT; else if (e->jhat.value & SDL_HAT_RIGHT) k = K_RIGHT;
+    const int k = ecm_key(e);
+    if (k >= 0) {
+        if (newroom_open || dlg_open) {                  /* the Online windows are mouse / touch: back / Esc closes them */
+            if (k == ECM_BACK || k == ECM_CLOSE) { if (newroom_open) newroom_open = false; else dlg_open = false; stop_edit(); }
+        } else ecm_nav(&menu_ops, k);
+        return true;
     }
-    else if (e->type == SDL_CONTROLLERAXISMOTION && (e->caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || e->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY)) {
-        /* the LEFT STICK navigates as the d-pad does, one step per push (as s23/src/eng/eng_ui.c) */
-        static int held[2]; const int ax = e->caxis.axis == SDL_CONTROLLER_AXIS_LEFTY, v = e->caxis.value;
-        const int dir = v > 20000 ? 1 : v < -20000 ? -1 : 0;
-        if (dir && dir != held[ax]) k = ax ? (dir > 0 ? K_DOWN : K_UP) : (dir > 0 ? K_RIGHT : K_LEFT);
-        if (v > -12000 && v < 12000) held[ax] = 0; else if (dir) held[ax] = dir;
-    }
-    if (k >= 0) { nav(k); kb_moved = true; return true; }
+    if (e->type == SDL_CONTROLLERAXISMOTION || e->type == SDL_CONTROLLERBUTTONUP) return true;
     if (e->type == SDL_KEYDOWN || e->type == SDL_KEYUP) return true;   /* the game does not see keys while open */
     nkc_event(e);                                        /* mouse (a quick click held a frame: engine/eng_nk_click.h) */
     return true;
 }
 /* RR_MENU_TEST and friends drive the menu without an input device */
-void rr_ui_test_nav(int k) { nav(k); kb_moved = true; }
-void rr_ui_test_goto(int t, int r) { tab = t; row = r; stop_edit(); }
+void rr_ui_test_nav(int k) { ecm_nav(&menu_ops, k == 8 ? ECM_CLOSE : k); }   /* (its K_ numbers are the console menu's, K_EXIT = close) */
+void rr_ui_test_goto(int t, int r) { ecm_goto(t, r); stop_edit(); }
 
 /* ---- drawing ---------------------------------------------------------------- */
 static void labelf(nk_flags align, const char *fmt, ...)
@@ -591,13 +549,39 @@ static void labelf(nk_flags align, const char *fmt, ...)
     nk_label(ctx, b, align);
 }
 
-static int note_count;
-static void count_line(const char *fmt, ...) { (void)fmt; note_count++; }   /* the Network page's notes, counted (the dropdown's height) */
-static void note_line(const char *fmt, ...)
+/* the notes under a page's rows */
+static void o_notes(int t, int r, void (*line)(const char *fmt, ...))
 {
-    char b[160];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    nk_label(ctx, b, NK_TEXT_LEFT);
+    if (t == T_FILE) {
+        line("Resume: back to the race.  Test mode: the cabinet's test switch (F2).  Service: its service button (9).");
+        line("Restart: switch the machine off and on again.  Exit: close the program. Settings are saved as soon as they are changed.");
+    } else if (t == T_DISPLAY) {
+        int rw, rh2, ow, oh; rr_host_render_size(&rw, &rh2); SDL_GL_GetDrawableSize(uwin, &ow, &oh);
+        line("Rendering %d x %d  ->  window %d x %d.", rw, rh2, ow, oh);
+        line("Resolution is the render size: the window keeps its own size.");
+        if (g_cfg_wide) line("Widescreen: more track at the sides.");
+        line("Screen refresh: how often the picture goes to the monitor. The game always makes 60 frames a second: above 60 each one is shown again (none are made up), below 60 some are skipped.");
+    } else if (t == T_AUDIO) {
+        line("Left / Right: 5%% steps (hold to slide).  Select: +10%%, from 100%% back to mute.");
+    } else if (t == T_CONTROLS) {
+        line("Select a control, then press a key / button or move the control (Esc cancels).");
+        if (g_rr_game->twin_stick) {
+            line("Stick rows: a key replaces the row's keys, a pad input its pad inputs; a joystick fills one of two slots.");
+            line("Left clears a stick row, Right puts its defaults back. Two joysticks of one model show as #2.");
+        }
+    } else if (t == T_RECORD) {
+        line("Records the cabinet inputs per frame to recordings/; replay with rr --replay FILE.");
+        line("F9 in the game saves a glitch capture to captures/ (the picture + this session's recording up to that moment) -- send both to report a problem.");
+    } else if (t == T_NETWORK) { link_page_notes(line);
+    } else if (t == T_DEBUG) {
+        line("Developer screens left in the program (nothing in the game reaches them).");
+        line("They run while the Test switch is on: F2 or Game > Test mode returns to the game.");
+        if (r >= 0 && r < g_rr_game->ndebug && g_rr_game->debug[r].help) line("%s", g_rr_game->debug[r].help);
+    } else if (t == T_ONLINE) {
+        if (link_host_on()) line("Arcade LAN (Network page) is on: online play is off this run. Set Link method to Modern multiplayer to use it.");
+        line("Address entry needs a keyboard.");
+        if (!rr_net_connected()) line("LAN: one player picks Host a LAN game, the others Find LAN games and Join. Or type a server host:port.");
+    }
 }
 
 /* a one-line hint at the bottom of the window while the menu is closed (a pad has no Esc: how to reach the menu) */
@@ -864,15 +848,7 @@ void rr_ui_draw(bool *quit)
       else if (open_ && !auto_done && !sess) { auto_done = true; dlg_open = true; if (editing < 0) begin_edit(E_CHAT); } }
     if (ctx && (rr_ui_hint_active() || !open_)) {           /* the hint; the menu closed: the link lights and the chat overlay */
         int hw, hh; SDL_GetWindowSize(uwin, &hw, &hh);
-        if (rr_ui_hint_active()) {
-            hint_left--;
-            const float w = 440 < hw - 8 ? 440.0f : (float)hw - 8;
-            if (nk_begin(ctx, "hint", nk_rect(((float)hw - w) / 2, (float)hh - 36 - link_lights_hint_lift(), w, 28), NK_WINDOW_NO_SCROLLBAR)) {
-                nk_layout_row_dynamic(ctx, 18, 1);
-                nk_label(ctx, hint_text, NK_TEXT_CENTERED);
-            }
-            nk_end(ctx);
-        }
+        if (rr_ui_hint_active()) { hint_left--; ecm_draw_hint(ctx, uwin, hint_text, (float)link_lights_hint_lift()); }
         if (!open_) link_lights_nk(ctx, hw, hh);
         chat_overlay(hw, hh);
         nk_sdl_render(NK_ANTI_ALIASING_ON);
@@ -881,110 +857,7 @@ void rr_ui_draw(bool *quit)
     if (!ctx) return;
     int ww, wh;
     SDL_GetWindowSize(uwin, &ww, &wh);
-    /* THE MENU BAR across the top of the window, as in Prop Cycle. The chosen
-     * page drops down under its title; on the keyboard the bar is the row
-     * above the first row of the dropdown. */
-    static const float title_w[T_N] = { 50, 80, 70, 90, 80, 80, 70, 64 };
-    float title_x[T_N], x = 4; int nshown = 0;
-    for (int t = 0; t < T_N; t++) { title_x[t] = x; if (tab_shown(t)) { x += title_w[t] + 4; nshown++; } }
-    if (nk_begin(ctx, "menubar", nk_rect(0, 0, (float)ww, 28), NK_WINDOW_NO_SCROLLBAR)) {
-        nk_menubar_begin(ctx);
-        nk_layout_row_begin(ctx, NK_STATIC, 20, nshown + 1);
-        for (int t = 0; t < T_N; t++) {
-            if (!tab_shown(t)) continue;
-            nk_layout_row_push(ctx, title_w[t]);
-            if (nk_select_label(ctx, tab_name[t], NK_TEXT_CENTERED, t == tab) && t != tab) { tab = t; row = 0; }
-        }
-        nk_layout_row_push(ctx, (float)ww - x - 8 > 60 ? (float)ww - x - 8 : 60);
-        nk_label(ctx, row < 0 ? "<- Left/Right ->   Down: open   Esc: close" : "Arrows, Enter, Esc", NK_TEXT_RIGHT);
-        nk_menubar_end(ctx);
-    }
-    nk_end(ctx);
-
-    /* the dropdown: sized to its page, under its title, inside the window */
-    static const float drop_w[T_N] = { 300, 560, 300, 340, 380, 560, 420, 460 };
-    const int n0 = nrows(tab);
-    const float rh0 = tab == T_CONTROLS ? 20 : 26;
-    float nh = tab == T_NETWORK ? 176 : 44;                             /* the Network page: room for all its notes (they were cut) */
-    if (tab == T_NETWORK) { note_count = 0; link_page_notes(count_line); if (12 + 21 * note_count > nh) nh = 12 + 21 * note_count; }
-    float dh = 48 + (n0 - (tab == T_AUDIO ? 1 : 0)) * (rh0 + 4) + (tab == T_DISPLAY ? 88 : tab == T_FILE ? 0 : nh);
-    if (dh > wh - 34) dh = (float)wh - 34;
-    float dw = drop_w[tab] < ww - 8 ? drop_w[tab] : (float)ww - 8;
-    float dx = title_x[tab];
-    if (dx + dw > ww - 4) dx = ww - 4 - dw;
-    if (dx < 4) dx = 4;
-    char dname[16]; snprintf(dname, sizeof dname, "drop%d", tab);   /* one window per page: its own size */
-    const struct nk_rect r = nk_rect(dx, 30, dw, dh);
-
-    if (nk_begin(ctx, dname, r, NK_WINDOW_BORDER)) {
-        nk_window_set_bounds(ctx, dname, r);
-        if (row < 0 && kb_moved) { nk_window_set_scroll(ctx, 0, 0); kb_moved = false; }
-
-        /* the rows: [label][<][value][>]; the selected row is highlighted */
-        const int n = nrows(tab);
-        const float rh = tab == T_CONTROLS ? 20 : 26;
-        for (int i = 0; i < n; i++) {
-            if (tab == T_AUDIO && i == 1) continue;          /* the volume boxes: drawn under the rows */
-            char label[64], value[96];
-            row_text(tab, i, label, sizeof label, value, sizeof value);
-            const bool en = row_enabled(tab, i), val = has_value(tab, i);
-            nk_layout_row_template_begin(ctx, rh);
-            nk_layout_row_template_push_static(ctx, tab == T_CONTROLS ? 120 : tab == T_FILE ? 0 : tab == T_NETWORK ? 210 : 180);
-            if (val) nk_layout_row_template_push_static(ctx, 24);
-            nk_layout_row_template_push_dynamic(ctx);
-            if (val) nk_layout_row_template_push_static(ctx, 24);
-            nk_layout_row_template_end(ctx);
-            if (!en) nk_widget_disable_begin(ctx);
-            if (i == row && kb_moved) {                  /* scroll the selected row into view */
-                const struct nk_rect b = nk_widget_bounds(ctx), c = nk_window_get_content_region(ctx);
-                nk_uint sx = 0, sy = 0; nk_window_get_scroll(ctx, &sx, &sy);
-                if (b.y < c.y) { float ny = (float)sy - (c.y - b.y) - 4; nk_window_set_scroll(ctx, sx, (nk_uint)(ny < 0 ? 0 : ny)); }
-                else if (b.y + b.h > c.y + c.h) nk_window_set_scroll(ctx, sx, (nk_uint)(sy + (b.y + b.h - (c.y + c.h)) + 4));
-                kb_moved = false;
-            }
-            if (nk_select_label(ctx, label, NK_TEXT_LEFT, i == row)) row = i;
-            if (val && nk_button_symbol(ctx, NK_SYMBOL_TRIANGLE_LEFT)) { row = i; row_change(tab, i, -1); }
-            if (tab == T_AUDIO && i == 0) {              /* the volume is a slider too */
-                int v = g_cfg_volume;
-                if (nk_slider_int(ctx, 0, &v, 100, 1) && v != g_cfg_volume) rr_host_set_volume(v);
-            } else if (eng_nk_button_sel(ctx, value[0] ? value : label, tab == T_FILE && i == row)) { row = i; row_change(tab, i, 0); }
-            if (val && nk_button_symbol(ctx, NK_SYMBOL_TRIANGLE_RIGHT)) { row = i; row_change(tab, i, +1); }
-            if (!en) nk_widget_disable_end(ctx);
-        }
-
-        /* notes under the rows */
-        nk_layout_row_dynamic(ctx, 18, 1);
-        if (tab == T_DISPLAY) {
-            int rw, rh2, ow, oh; rr_host_render_size(&rw, &rh2); SDL_GL_GetDrawableSize(uwin, &ow, &oh);
-            nk_spacing(ctx, 1);
-            labelf(NK_TEXT_LEFT, "Rendering %d x %d  ->  window %d x %d", rw, rh2, ow, oh);
-            labelf(NK_TEXT_LEFT, "Resolution = render size; the window keeps its size.");
-            labelf(NK_TEXT_LEFT, g_cfg_wide ? "Widescreen: more track at the sides." : "");
-        } else if (tab == T_AUDIO) {
-            eng_vol_boxes(ctx, row == 1, g_cfg_volume, rr_host_set_volume);
-        } else if (tab == T_CONTROLS) {
-            labelf(NK_TEXT_LEFT, "Select, then press key/button or move control (Esc cancels)");
-            if (g_rr_game->twin_stick) {
-                labelf(NK_TEXT_LEFT, "Stick rows: a key replaces the row's keys, a pad input its pad inputs; a joystick fills one of two slots.");
-                labelf(NK_TEXT_LEFT, "Left clears a stick row, Right puts its defaults back. Two joysticks of one model show as #2.");
-            }
-        } else if (tab == T_RECORD) {
-            labelf(NK_TEXT_LEFT, "Records the cabinet inputs per frame to recordings/;");
-            labelf(NK_TEXT_LEFT, "replay with rr --replay FILE. F9 in the game saves a glitch capture to captures/");
-            labelf(NK_TEXT_LEFT, "(the picture + this session's recording up to that moment) -- send both to report a problem.");
-        } else if (tab == T_NETWORK) { link_page_notes(note_line);
-        } else if (tab == T_DEBUG) {
-            labelf(NK_TEXT_LEFT, "Developer screens left in the program (nothing in the game reaches them).");
-            labelf(NK_TEXT_LEFT, "They run while the Test switch is on: F2 or File > Test mode returns to the game.");
-            if (row >= 0 && row < g_rr_game->ndebug && g_rr_game->debug[row].help) labelf(NK_TEXT_LEFT, "%s", g_rr_game->debug[row].help);
-        } else if (tab == T_ONLINE) {
-            if (link_host_on()) labelf(NK_TEXT_LEFT, "Arcade LAN (Network page) is on: online play is off this run. Set Link method to Modern multiplayer to use it.");
-            labelf(NK_TEXT_LEFT, "Address entry needs a keyboard.");
-            if (!rr_net_connected()) labelf(NK_TEXT_LEFT, "LAN: one player picks Host a LAN game, the others Find LAN games and Join. Or type a server host:port.");
-        }
-
-    }
-    nk_end(ctx);
+    ecm_draw(ctx, uwin, &menu_ops, !dlg_open && !newroom_open);   /* the console-style menu; the Online windows on top of it */
     if (dlg_open) { if ((rr_net_connected() || rr_net_switching()) && !rr_net_session_active()) lobby_window(ww, wh); else online_dialog(ww, wh); }
 
     nk_sdl_render(NK_ANTI_ALIASING_ON);        /* scales window units to the drawable itself */

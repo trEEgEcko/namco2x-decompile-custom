@@ -4,7 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>                                /* MoveFileExA (the NVRAM save) */
+#endif
 #include "s21_board.h"
+double (*s21_dsp_speed_hook)(void);                /* the host's 3D frame rate (src/host/cs21_main.c: Display > 3D frame rate): the DSPs' speed */
 #include "s21_cpu.h"
 #include "s21_dsp.h"
 #include "s21_snd.h"
@@ -227,7 +231,11 @@ bool s21_nvram_save(const char *path)
     FILE *f = fopen(tmp, "wb"); if (!f) return false;
     bool ok = fwrite(g_s21.nvram, 1, sizeof g_s21.nvram, f) == sizeof g_s21.nvram;
     ok = (fclose(f) == 0) && ok;
+#ifdef _WIN32                                       /* rename() will not replace a file on Windows: the save never landed */
+    return ok && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
     return ok && rename(tmp, path) == 0;
+#endif
 }
 
 static void machine_reset(void)
@@ -296,7 +304,8 @@ void s21_run_frame(void)
             if (credit[c] < -per) credit[c] = -per; else if (credit[c] > per) credit[c] = per;
             g_s21.ins[c] += (uint64_t)ran;
         }
-        dsp_acc += (double)cyc * 10.0 / 12.288; io_acc += cyc / 6.0;   /* DSP 10 MHz master cycles; 6809 and M37450 2.048 MHz */
+        { static double dx = -1; if (dx < 0) { const char *e = getenv("S21_DSPX"); dx = e ? atof(e) : 0; }   /* S21_DSPX (tests) or Display > 3D frame rate */
+          dsp_acc += (double)cyc * 10.0 * (dx > 0 ? dx : s21_dsp_speed_hook ? s21_dsp_speed_hook() : 1.0) / 12.288; } io_acc += cyc / 6.0;   /* DSP 10 MHz master cycles; 6809 and M37450 2.048 MHz */
         { long n = (long)dsp_acc; dsp_acc -= n;
           if (!dsp_dead && !s21_dsp_run(n)) { dsp_dead = 1; fprintf(stderr, "[S21] the DSPs stopped (frame %u): %s\n", g_s21.frame, s21_dsp_error() ? s21_dsp_error() : "?"); } }
         { int n = (int)io_acc; io_acc -= n;

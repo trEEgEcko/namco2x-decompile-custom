@@ -49,6 +49,7 @@
     GLF(glEnableClientState) \
     GLF(glEnd) \
     GLF(glFinish) \
+    GLF(glFlush) \
     GLF(glFrustum) \
     GLF(glGenTextures) \
     GLF(glGetError) \
@@ -73,6 +74,7 @@
     GLF(glScissor) \
     GLF(glShadeModel) \
     GLF(glTexCoord2f) \
+    GLF(glTexCoord4f) \
     GLF(glTexCoordPointer) \
     GLF(glTexEnvf) \
     GLF(glTexEnvi) \

@@ -1,5 +1,5 @@
 /*
- * ff_link.c -- FINAL FURLONG'S CABINET LINK (our fork). Up to 4 cabinets, each board's C422 on an RS-422 RING: a cabinet's messages go to
+ * ff_link.c -- FINAL FURLONG'S CABINET LINK (our fork), also Motocross Go!'s, 500 GP's and Downhill Bikers' (LINK_* below, set in their CMakeLists.txt). Up to 4 cabinets, each board's C422 on an RS-422 RING: a cabinet's messages go to
  * the next one, which passes each on (the game's own driver does that), round to where it started. Here each PC models its C422 (below,
  * in place of the engine's cable-less one while linked) and the ring's cables are carried over UDP to the next PC.
  *
@@ -58,6 +58,54 @@ extern uint32_t rr_frame;
 #define FRAME_CYCLES 2257920u                 /* 135.4752 MHz / 60 (GORgON) */
 #define AHEAD_MARGIN 20000u                   /* the main CPU runs a slice past the check: wait that much earlier */
 #define WORD_CYCLES 1355u                     /* one word on the line: 1 Mbit/s, 10 bits -- a guess, unmeasured */
+/* THE GAME: this link serves several games (Final Furlong, Motocross Go!, 500 GP): each game's CMakeLists.txt names it (LINK_GAME_MX /
+ * LINK_GAME_GP), the defaults are Final Furlong's. LINK_MAGIC starts every datagram, so one game's cabinets never answer another's.
+ * LINK_PCB_ADDR: the game's own cabinet-number setting in RAM (0 = none: the game numbers its cabinets itself, over the ring). */
+#if defined LINK_GAME_MX
+#define LINK_MAGIC "MXL"
+#define LINK_ENV "MX_LINK"
+#define LINK_PORT 23300
+#define LINK_TITLE "MOTOCROSS GO!  -  CABINET LINK"
+#define LINK_PCB_ADDR 0
+#define LINK_IDLE 1
+#define LINK_SEAT_ADDR 0x155624                   /* the test menu's GAME OPTIONS setting the driver finds its place in the ring by (0x8005CE14) */
+#elif defined LINK_GAME_GP
+#define LINK_MAGIC "GPL"
+#define LINK_ENV "GP_LINK"
+#define LINK_PORT 23400
+#define LINK_TITLE "500 GP  -  CABINET LINK"
+#define LINK_PCB_ADDR 0
+#define LINK_IDLE 1
+#define LINK_SEAT_ADDR 0x1EA1C0                   /* the same setting (driver 0x80020B5C; the test menu 0x80062488) */
+#elif defined LINK_GAME_DH
+#define LINK_MAGIC "DHL"
+#define LINK_ENV "DH_LINK"
+#define LINK_PORT 23500
+#define LINK_TITLE "DOWNHILL BIKERS  -  CABINET LINK"
+#define LINK_PCB_ADDR 0
+#define LINK_IDLE 1
+#define LINK_SEAT_ADDR 0x37DD62                   /* GAME OPTIONS' PCB ID (16-bit, & 3): the driver copies it to its PCB ID byte gp-0x60F0
+                                                   * (0x8005D8A4, 0x8005D5EC; the game 0x80017258), the COMMUNICATION page prints it */
+#endif
+#ifndef LINK_MAGIC
+#define LINK_MAGIC "FFL"
+#endif
+#ifndef LINK_ENV
+#define LINK_ENV "FF_LINK"
+#endif
+#ifndef LINK_PORT
+#define LINK_PORT 23200
+#endif
+#ifndef LINK_TITLE
+#define LINK_TITLE "FINAL FURLONG  -  CABINET LINK"
+#endif
+#ifndef LINK_PCB_ADDR
+#define LINK_PCB_ADDR 0x1EB01C
+#endif
+#define STR_(x) #x
+#define STR(x) STR_(x)
+static const char *cfg_file(void) { static char b[64]; if (!b[0]) snprintf(b, sizeof b, "%s.cfg", s23_game.tag); return b; }   /* the game's settings file */
+#define CFG_FILE cfg_file()
 
 /* ================= THE CABLE ================= */
 typedef struct {
@@ -142,7 +190,7 @@ static int udp_recv(uint8_t *b, int max)
         struct sockaddr_in from; uint32_t ifx = 0;
         const int r = lv_recv(us, b, max, &from, &ifx);
         if (r <= 0) return 0;
-        if (r < 16 || memcmp(b, "FFL", 3)) continue;
+        if (r < 16 || memcmp(b, LINK_MAGIC, 3)) continue;
         const int cab = b[4];
         if (cab >= MAXCAB || cab == U.cabinet) continue;       /* our own broadcast */
         if (!u_loop) { u_peer[cab] = from; u_known[cab] = 1; u_via[cab] = ifx; }   /* where that cabinet is (it answers from its port), and
@@ -180,7 +228,7 @@ static const double net_frames[4] = { 0.1, 1.0, 3.0, 6.0 };
 static void set_lag(void)
 {
     lag = (uint64_t)(net_frames[net_level] * FRAME_CYCLES);
-    if (getenv("FF_LINK_LAG")) lag = (uint64_t)(atof(getenv("FF_LINK_LAG")) * FRAME_CYCLES);
+    if (getenv(LINK_ENV "_LAG")) lag = (uint64_t)(atof(getenv(LINK_ENV "_LAG")) * FRAME_CYCLES);
     if (lag < 4 * AHEAD_MARGIN) lag = 4 * AHEAD_MARGIN;
     poll_every = lag / 4;
 }
@@ -203,12 +251,11 @@ static uint32_t make_session(void)
 }
 static int hdr(uint8_t *b, char type)
 {
-    memcpy(b, "FFL", 3); b[3] = VERSION; b[4] = (uint8_t)me; b[5] = (uint8_t)type; b[6] = (uint8_t)net_level; b[7] = 0;
+    memcpy(b, LINK_MAGIC, 3); b[3] = VERSION; b[4] = (uint8_t)me; b[5] = (uint8_t)type; b[6] = (uint8_t)net_level; b[7] = 0;
     put32(b + 8, session); put32(b + 12, type == 'H' ? 0 : tx_seq++);   /* hellos are not counted (read before the sequence check) */
     return 16;
 }
 /* ---- the settings: the link_ lines of finfurl.cfg (the game's settings file; the engine rewrites only its own lines and keeps these) ---- */
-#define CFG_FILE "finfurl.cfg"
 static void cfg_read(ff_link_cfg *c, int *on)
 {
     FILE *f = fopen(CFG_FILE, "r");
@@ -238,7 +285,7 @@ static void cfg_read(ff_link_cfg *c, int *on)
                    "# link_port: the same on every PC. link_wait: seconds to wait at power-on for the others. link_lights: off, bottom-left,\n"
                    "# bottom-centre, bottom-right, top-left, top-centre, top-right.\n"
                    "# link_net: lan, wifi, slow or internet (more delay, rides out a worse network; the linked PCs use the slowest)\n"
-                   "link = off\nlink_cabinet = 1\nlink_cabinets = 2\nlink_address = auto\nlink_port = 23200\nlink_wait = 60\nlink_lights = bottom-left\nlink_net = lan\n");
+                   "link = off\nlink_cabinet = 1\nlink_cabinets = 2\nlink_address = auto\nlink_port = " STR(LINK_PORT) "\nlink_wait = 60\nlink_lights = bottom-left\nlink_net = lan\n");
         fclose(f);
     }
 }
@@ -261,17 +308,18 @@ static void lights_read(void)
 static void open_link(void)
 {
     static int done; if (done) return; done = 1;
-    logon = getenv("FF_LINKLOG") != NULL;
-    ff_link_cfg c; memset(&c, 0, sizeof c); c.cabinets = 2; c.port = 23200; snprintf(c.address, sizeof c.address, "auto");
+    { const char *lg = getenv(LINK_ENV "LOG"); logon = lg ? (atoi(lg) > 1 ? 2 : 1) : 0; }   /* 2: every chip access too */
+    ff_link_cfg c; memset(&c, 0, sizeof c); c.cabinets = 2; c.port = LINK_PORT; snprintf(c.address, sizeof c.address, "auto");
     int on = 0;
-    const char *e = getenv("FF_LINK");
+    const char *e = getenv(LINK_ENV);
     if (e && *e) {
         int cab = 0, n = 0; unsigned port = 0;
-        if (sscanf(e, "%d:%d:%u", &cab, &n, &port) != 3) { fprintf(stderr, "[LINK] FF_LINK=%s: expected cabinet:cabinets:first port\n", e); return; }
+        if (sscanf(e, "%d:%d:%u", &cab, &n, &port) != 3) { fprintf(stderr, "[LINK] " LINK_ENV "=%s: expected cabinet:cabinets:first port\n", e); return; }
         c.cabinet = cab - 1; c.cabinets = n; c.port = port; snprintf(c.address, sizeof c.address, "loop"); on = 1;
     } else cfg_read(&c, &on);
     lights_read();
-    { void disc_start_answering_(void); disc_start_answering_(); }   /* other PCs' "Find cabinets" can see this one, the link on or off */
+    if (!(e && *e)) { void disc_start_answering_(void); disc_start_answering_(); }   /* other PCs' "Find cabinets" can see this one, the link on or
+                                                   * off (not test copies on one PC: they listen on this PC only, no firewall question) */
     if (on && c.cabinet == -2) {                                  /* This cabinet: Auto -- its place in the address list */
         int n = 0, pos; int auto_place_(const char *, int *); pos = auto_place_(c.address, &n);
         if (!pos) { fprintf(stderr, "[LINK] This cabinet is Auto, but this PC's address is not in the address list (%s): this cabinet plays alone\n", c.address);
@@ -279,13 +327,13 @@ static void open_link(void)
         c.cabinet = pos - 1; c.cabinets = n;
         fprintf(stderr, "[LINK] This cabinet is Auto: number %d of %d (its place in the address list)\n", pos, n);
     }
-    if (getenv("FF_LINK_WAIT")) wait_s = atoi(getenv("FF_LINK_WAIT"));
-    if (getenv("FF_LINK_NET")) net_level = atoi(getenv("FF_LINK_NET")) & 3;   /* tests: 0 lan .. 3 internet */
+    if (getenv(LINK_ENV "_WAIT")) wait_s = atoi(getenv(LINK_ENV "_WAIT"));
+    if (getenv(LINK_ENV "_NET")) net_level = atoi(getenv(LINK_ENV "_NET")) & 3;   /* tests: 0 lan .. 3 internet */
     set_lag();
-    if (!on) { fprintf(stderr, "[LINK] link off (finfurl.cfg): this cabinet plays alone\n"); return; }
+    if (!on) { fprintf(stderr, "[LINK] link off (%s): this cabinet plays alone\n", CFG_FILE); return; }
     if (c.cabinets < 2 || c.cabinets > MAXCAB || c.cabinet < 0 || c.cabinet >= c.cabinets) {
         fprintf(stderr, "[LINK] link_cabinet %d of link_cabinets %d does not fit (2-%d cabinets, link_cabinet 1 to link_cabinets): this cabinet plays alone\n", c.cabinet + 1, c.cabinets, MAXCAB);
-        snprintf(why_alone, sizeof why_alone, "CHECK LINK_CABINET AND LINK_CABINETS IN GUNWARS.CFG"); state = ST_ALONE; return;
+        snprintf(why_alone, sizeof why_alone, "CHECK LINK_CABINET AND LINK_CABINETS IN THE GAME'S .CFG"); state = ST_ALONE; return;
     }
     me = c.cabinet; ncab = c.cabinets;
     if (!T->open(&c, why_alone, sizeof why_alone)) { fprintf(stderr, "[LINK] %s: this cabinet plays alone\n", why_alone); state = ST_ALONE; return; }
@@ -357,6 +405,13 @@ static void on_hello(int cab, const uint8_t *b, int r)
  * 12 bits: here the LAST word written -- the driver looks there for the end mark, bit 8, and back from it), +E TX (13 bits: bit 12 sends
  * out of the receive half, which is how a message is passed on). RAM at 0x0F200000: send half words 0-0xFFF, receive ring 0x1000-0x1FFF,
  * 9 bits a word (bit 8 = the message's last word, set by the game itself). */
+/* MOTOCROSS GO! AND 500 GP (LINK_IDLE, their drivers: Motocross Go! 0x8005D7E4 the interrupt handler, 0x8005C7xx a message queued) read the
+ * chip as Time Crisis II's does (../../s23/src/s23_c422.c): STATUS bit 2 = the sender is IDLE, a level (a message is queued by unmasking it:
+ * the interrupt that follows starts the send), neither reading nor writing the status clears it; RX = the NEXT word the chip fills (the
+ * driver steps back one to find the end mark). */
+#ifndef LINK_IDLE
+#define LINK_IDLE 0
+#endif
 static uint16_t reg[8];
 static int tx_busy; static uint64_t tx_next;
 static uint16_t txw[0x1000]; static int txn;                  /* the message going out */
@@ -364,7 +419,7 @@ static uint16_t ram_rd(uint32_t w) { const uint8_t *m = s23_vram_ptr(0x06200000u
 static void ram_wr(uint32_t w, uint16_t v) { uint8_t *m = s23_vram_ptr(0x06200000u + 2 * (w & 0x1FFF)); if (m) { m[0] = (uint8_t)(v >> 8); m[1] = (uint8_t)v; } }
 static void irq_update(void) { s23_irq_set(S23_SRC_C422, (reg[0] & ~reg[1] & 6) != 0); }
 static void ring_send(const uint16_t *w, int n, uint64_t t);
-static void tx_start(uint64_t now) { if (reg[5] & 0xFFF) { tx_busy = 1; tx_next = now + WORD_CYCLES; txn = 0; } }
+static void tx_start(uint64_t now) { if (reg[5] & 0xFFF) { tx_busy = 1; tx_next = now + WORD_CYCLES; txn = 0; if (LINK_IDLE) reg[0] &= (uint16_t)~4u; } }
 static void chip_run(uint64_t now)
 {
     while (tx_busy && now >= tx_next) {
@@ -378,28 +433,33 @@ static void chip_run(uint64_t now)
 static void chip_receive(const uint16_t *w, int n)               /* a message from the cabinet before this one in the ring */
 {
     uint16_t at = reg[6];
-    for (int i = 0; i < n; i++) { at = (uint16_t)((at + 1) & 0xFFF); ram_wr(0x1000u | at, w[i]); }
+    if (LINK_IDLE) for (int i = 0; i < n; i++) { ram_wr(0x1000u | at, w[i]); at = (uint16_t)((at + 1) & 0xFFF); }
+    else for (int i = 0; i < n; i++) { at = (uint16_t)((at + 1) & 0xFFF); ram_wr(0x1000u | at, w[i]); }
     reg[6] = at;
     reg[0] |= 2; irq_update();
 }
 static int chip_read(unsigned k, uint32_t *v)
 {
     if (state != ST_LINKED) return 0;                            /* alone: the engine's (MAME's) chip, as before */
+    if (LINK_IDLE && !tx_busy) reg[0] |= 4;
     *v = reg[k];
-    if (k == 0 && (reg[0] & 4)) { reg[0] &= (uint16_t)~4u; irq_update(); }
+    if (logon > 1) { extern uint32_t rr_pc; fprintf(stderr, "[C422] f%u pc %08X read  +%X = %04X\n", rr_frame, rr_pc, k * 2, reg[k]); }
+    if (!LINK_IDLE && k == 0 && (reg[0] & 4)) { reg[0] &= (uint16_t)~4u; irq_update(); }
     return 1;
 }
 static int chip_write(unsigned k, uint32_t v)
 {
     if (state != ST_LINKED) return 0;
     const uint16_t old = reg[k];
+    if (logon > 1) { extern uint32_t rr_pc; fprintf(stderr, "[C422] f%u pc %08X write +%X = %04X\n", rr_frame, rr_pc, k * 2, (unsigned)(uint16_t)v); }
     switch (k) {
-    case 0: reg[0] = (uint16_t)((reg[0] & v & 6u) | (v & ~6u)); break;
+    case 0: reg[0] = LINK_IDLE ? (uint16_t)((reg[0] & v & 2u) | (reg[0] & 4u) | (v & ~6u)) : (uint16_t)((reg[0] & v & 6u) | (v & ~6u)); break;
     case 3: reg[3] = (uint16_t)v; if ((old & 1) && !(v & 1) && !tx_busy) tx_start(s23_cycles_now()); break;
     case 5: reg[5] = (uint16_t)(v & 0xFFF); if (!(reg[3] & 1) && !tx_busy) tx_start(s23_cycles_now()); break;
     case 7: reg[7] = (uint16_t)(v & 0x1FFF); break;
     default: reg[k] = (uint16_t)v; break;
     }
+    if (LINK_IDLE && !tx_busy) reg[0] |= 4;                       /* idle: the level the driver waits on (a message queued unmasks it) */
     irq_update();
     return 1;
 }
@@ -538,15 +598,25 @@ static void gate(int (*pump)(const char *, const char *))
 static void tick(void)
 {
     if (state != ST_LINKED) return;
-    { extern uint8_t s23_ram[]; uint8_t *p = s23_ram + 0x1EB01C;   /* the PCB NUMBER (GAME OPTIONS) = this cabinet's number while linked */
+    if (LINK_PCB_ADDR) { extern uint8_t s23_ram[]; uint8_t *p = s23_ram + LINK_PCB_ADDR;   /* the PCB NUMBER (GAME OPTIONS) = this cabinet's number while linked */
       if (p[0] | p[1] | p[2] || p[3] != (uint8_t)(me + 1)) { if (rr_frame > 60) fprintf(stderr, "[LINK] f%u PCB NUMBER %u -> %d\n", rr_frame, p[3], me + 1);
           p[0] = p[1] = p[2] = 0; p[3] = (uint8_t)(me + 1); } }
+#ifdef LINK_SEAT_ADDR
+    { extern uint8_t s23_ram[]; uint8_t *p = s23_ram + LINK_SEAT_ADDR;   /* the SEAT (a 16-bit setting, 0-3): each cabinet its own, or all of
+                                                   * them find the same place in the ring and none races the others; set at once, kept */
+      if (p[0] || p[1] != (uint8_t)me) { if (rr_frame > 60) fprintf(stderr, "[LINK] f%u SEAT %u -> %d\n", rr_frame, p[1], me);
+          p[0] = 0; p[1] = (uint8_t)me; } }
+#endif
     const uint64_t now = s23_cycles_now();
     const int polling = now >= poll_at;                        /* the others' news and the wait for them, then the chip to now (our */
     if (polling) { poll_at = now + poll_every; poll_cable(); } /* messages go as they finish), what is due in, then our time told */
     wait_for_others(now);
     chip_run(now);
     deliver(now);
+    if (LINK_IDLE) { if (!tx_busy) reg[0] |= 4; irq_update(); }   /* a LEVEL: 500 GP's board clears the line whenever the game reads its
+                                                   * interrupt status (0x100000A8, s23_mem.c irq_status -- read for the sub-CPU too); the chip raises
+                                                   * it again while it still has news (else the game never heard back after its first message) */
+    if (logon > 1) { static uint32_t lf; if (rr_frame - lf >= 30) { lf = rr_frame; uint32_t s23_cpu_status(void); fprintf(stderr, "[C422] f%u pc %08X Status %08X reg0 %04X mask %04X busy %d\n", rr_frame, ({ extern uint32_t rr_pc; rr_pc; }), s23_cpu_status(), reg[0], reg[1], tx_busy); } }
     if (polling) send_time(now);
 }
 static void report(void)
@@ -585,14 +655,14 @@ static int lights_n(int kind[8], int lit[8], int *self, int *n)
     return lights_pos;
 }
 __attribute__((constructor)) static void lights_hook(void) { extern int (*eng_link_lights_n)(int *, int *, int *, int *); eng_link_lights_n = lights_n; }
-const s23_link_ops ff_link_ops = { "FINAL FURLONG  -  CABINET LINK", gate, tick, report, linked_hook, lights, chip_read, chip_write };
+const s23_link_ops ff_link_ops = { LINK_TITLE, gate, tick, report, linked_hook, lights, chip_read, chip_write };
 
 #include "eng/eng_cfg.h"
-/* ---- FIND CABINETS (as the other games' Network page): every running copy answers "FFLD?" on UDP DISC_PORT with "FFLD!<PC name>" -- a small
+/* ---- FIND CABINETS (as the other games' Network page): every running copy answers "<LINK_MAGIC>D?" on UDP DISC_PORT with "<LINK_MAGIC>D!<PC name>" -- a small
  * thread, the link on or off; the Link page's "Find cabinets" asks the whole network and lists who answered; "Use the cabinets found" writes
  * them, sorted by address, as the address list with "This cabinet: Auto" -- every PC that does the same gets the same list, and each takes the
  * number of its own place in it (open_link) ---- */
-#define DISC_PORT 23279
+#define DISC_PORT (LINK_PORT + 79)
 static int wsa_up(void) {
 #ifdef _WIN32
     static int done; if (!done) { WSADATA w; done = WSAStartup(MAKEWORD(2, 2), &w) == 0 ? 1 : -1; } return done > 0;
@@ -611,9 +681,9 @@ static void *disc_answer(void *arg)
         char b[64]; struct sockaddr_in from; uint32_t ifx = 0;
         const int r = lv_recv(s, b, (int)sizeof b, &from, &ifx);
         if (r < 0) { SDL_Delay(50); continue; }
-        if (r >= 5 && !memcmp(b, "FFLD?", 5)) {
+        if (r >= 5 && !memcmp(b, LINK_MAGIC "D?", 5)) {
             char host[40] = "", o[64]; gethostname(host, sizeof host - 1);
-            const int n = snprintf(o, sizeof o, "FFLD!%s", host);
+            const int n = snprintf(o, sizeof o, LINK_MAGIC "D!%s", host);
             lv_send(s, o, n, &from, ifx);                       /* (back out of the connection the question came in on) */
         }
     }
@@ -656,7 +726,7 @@ static void disc_find(void)
 #else
     fcntl(D.s, F_SETFL, fcntl(D.s, F_GETFL) | O_NONBLOCK); { int yes = 1; setsockopt(D.s, SOL_SOCKET, SO_BROADCAST, &yes, sizeof yes); }
 #endif
-    lv_send_all(D.s, "FFLD?", 5, htons(DISC_PORT));           /* every connection, and this PC (whatever the network) */
+    lv_send_all(D.s, LINK_MAGIC "D?", 5, htons(DISC_PORT));           /* every connection, and this PC (whatever the network) */
     D.n = 0; D.done = 0; D.searching = 1; D.until = ms_now() + 1500;
 }
 static void disc_poll(void)
@@ -667,7 +737,7 @@ static void disc_poll(void)
         char b[64]; struct sockaddr_in from; socklen_t fl = sizeof from;
         const int r = (int)recvfrom(D.s, b, sizeof b - 1, 0, (struct sockaddr *)&from, &fl);
         if (r <= 0) break;
-        if (r < 5 || memcmp(b, "FFLD!", 5)) continue;
+        if (r < 5 || memcmp(b, LINK_MAGIC "D!", 5)) continue;
         b[r] = 0;
         uint32_t ip = from.sin_addr.s_addr; const int me = lv_is_mine(ip);
         if (me) { int had = 0; for (int k = 0; k < D.n; k++) had |= D.f[k].me;

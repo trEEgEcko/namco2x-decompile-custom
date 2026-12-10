@@ -419,7 +419,14 @@ static void dh_list_hook(void *lv)
     if (ex > 0) dh_wide_fill(l, ex);
 }
 
+#include "eng_ui.h"
+extern const eng_ui_page ff_link_page;            /* the Network page (../finfurl/src/ff_link.c) */
+extern const s23_link_ops ff_link_ops;            /* the cabinet link: up to 4 cabinets on the C422 ring (../finfurl/src/ff_link.c) */
+static void dh_menu_pages(void) { eng_ui_add_page(&ff_link_page); }
+
 const s23_game_t s23_game = {
+    .link = &ff_link_ops, .menu_pages = dh_menu_pages,   /* linked: up to 4 cabinets on the C422 ring (each its own PCB ID,
+                                                   * GAME OPTIONS, RAM 0x8037DD62); its Network page */
     .title = "Downhill Bikers", .tag = "downhill", .window_title = "Downhill Bikers", .mame_set = "downhillu",
     .zip_help = "MAME's downhillu.zip (Downhill Bikers, US DH3 Ver. A) with its parent downhill.zip, and namco_asca3.zip",
     .zips = zips, .nzips = (int)(sizeof zips / sizeof zips[0]), .chips = chips, .nchips = (int)(sizeof chips / sizeof chips[0]),

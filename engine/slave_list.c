@@ -18,6 +18,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include "eng.h"
 #include "geo_hw.h"
 #include "slave_list.h"
@@ -108,6 +109,15 @@ int eng_walk_list(eng_word_fn pw, const eng_list_cfg *cfg, geo_quad_cb cb, void 
                 for (int row = 0; row < 3; row++)
                     viewq[row][col] = q15v(pw(p + 0x0c + col * 3 + row));
             reflectq(viewq, reflection);
+            { static double yaw = -1e9; if (yaw < -1e8) { const char *e = getenv("ENG_VIEWYAW"); yaw = e ? atof(e) * 3.14159265358979 / 180.0 : 0; }
+              /* ENG_VIEWYAW=degrees: the camera turned about the vertical axis (Ridge Racer Full Scale's side screens: a copy of the centre
+               * board's picture, one screen to the left or right). camera = point x viewq, so viewq x Ry */
+              if (yaw != 0) { const double c = cos(yaw), s = sin(yaw);
+                  for (int r = 0; r < 3; r++) { const double x = viewq[r][0], z = viewq[r][2];
+                      viewq[r][0] = (int32_t)lround(x * c - z * s); viewq[r][2] = (int32_t)lround(x * s + z * c); } } }
+            { static int vl = -1; static unsigned n; if (vl < 0) vl = getenv("ENG_VIEWLOG") != NULL;   /* ENG_VIEWLOG=1 (tests): each viewport record */
+              if (vl && n++ < 400) fprintf(stderr, "[VIEW] vx %d vy %d zoom %d>>%d clip l %.0f r %.0f u %.0f d %.0f refl %X m0 %d %d %d\n", (int)vx, (int)vy,
+                                         (int)zoom_mant, zoom_shift, cl, cr, cu, cd, reflection, (int)viewq[0][0], (int)viewq[0][1], (int)viewq[0][2]); }
             have_view = 1;
             cz_adjust = objectshift = 0;   /* viewport resets the shift group */
             objectflags = 0;
@@ -120,6 +130,15 @@ int eng_walk_list(eng_word_fn pw, const eng_list_cfg *cfg, geo_quad_cb cb, void 
                 for (int row = 0; row < 3; row++)
                     viewq[row][col] = q15v(pw(p + 1 + col * 3 + row));
             reflectq(viewq, reflection);
+            { static double yaw = -1e9; if (yaw < -1e8) { const char *e = getenv("ENG_VIEWYAW"); yaw = e ? atof(e) * 3.14159265358979 / 180.0 : 0; }
+              /* ENG_VIEWYAW=degrees: the camera turned about the vertical axis (Ridge Racer Full Scale's side screens: a copy of the centre
+               * board's picture, one screen to the left or right). camera = point x viewq, so viewq x Ry */
+              if (yaw != 0) { const double c = cos(yaw), s = sin(yaw);
+                  for (int r = 0; r < 3; r++) { const double x = viewq[r][0], z = viewq[r][2];
+                      viewq[r][0] = (int32_t)lround(x * c - z * s); viewq[r][2] = (int32_t)lround(x * s + z * c); } } }
+            { static int vl = -1; static unsigned n; if (vl < 0) vl = getenv("ENG_VIEWLOG") != NULL;   /* ENG_VIEWLOG=1 (tests): each viewport record */
+              if (vl && n++ < 400) fprintf(stderr, "[VIEW] vx %d vy %d zoom %d>>%d clip l %.0f r %.0f u %.0f d %.0f refl %X m0 %d %d %d\n", (int)vx, (int)vy,
+                                         (int)zoom_mant, zoom_shift, cl, cr, cu, cd, reflection, (int)viewq[0][0], (int)viewq[0][1], (int)viewq[0][2]); }
             have_view = 1;
         } else if (len == 0x0d) {                     /* 200002: primitive */
             if ((code == 0x5 || code >= 0x45) && have_view) {

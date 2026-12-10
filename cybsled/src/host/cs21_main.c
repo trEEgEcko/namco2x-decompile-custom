@@ -123,6 +123,7 @@ static void audio_frame(void)
 #ifdef S21_WITH_HOST
 #include "link_host.h"
 #include "eng_ui.h"
+#include "eng_cfg.h"
 bool s21_lanlink_open(bool first_run, void (*save_and_close)(void));   /* src/link/s21_lanlink.c */
 void s21_lanlink_started(void);
 static char g_nvname[64] = "cs21.nv";
@@ -135,6 +136,14 @@ static void save_and_close(void)                    /* the link's safety net res
 }
 #endif
 extern int g_eng_disp_native_default, g_eng_tex_filter_known;   /* engine/eng_display.c, engine/tex_bake.c */
+/* Display > 3D frame rate (engine/eng_ui.h): Arcade, or 60 fps -- the DSPs run 4x (src/board/s21_board.c), so a heavy scene gets its
+ * 3D picture every frame instead of every 2nd. Saved as cs_3d_rate; a window only (a headless run: S21_DSPX) */
+extern double (*s21_dsp_speed_hook)(void);
+static int rate3d_on;
+static int rate3d_get(void) { return rate3d_on; }
+static void rate3d_set(int on) { rate3d_on = on != 0; eng_cfg_set_int("cs_3d_rate", rate3d_on); }
+static double rate3d_speed(void) { return rate3d_on ? 4.0 : 1.0; }
+static const eng_ui_rate3d rate3d = { rate3d_get, rate3d_set, NULL };
 int main(int argc, char **argv)
 {
     eng_args_strip(&argc, argv);    /* --set KEY=VALUE: a setting for this run (engine/eng_args.h, GitHub #85) */
@@ -216,6 +225,7 @@ int main(int argc, char **argv)
     }
     if (window) {
         if (!ss22_host_open(&game, scale, fs)) return 1;
+        rate3d_on = eng_cfg_int("cs_3d_rate", 0) != 0; s21_dsp_speed_hook = rate3d_speed; eng_ui_set_rate3d(&rate3d);   /* (the cfg is loaded now) */
         host_open = 1;
         if (!link_host_on() && !link_host_arcade_mode()) s21_net_window_init();   /* the author's Online page: not in the arcade package,
                                                                                    * nor on a cabinet of our LAN (one link at a time) */
@@ -330,7 +340,9 @@ int main(int argc, char **argv)
 #ifdef S21_WITH_HOST
     glgate_summary();
     if (window) {
+        const bool restart = ss22_host_restart_requested();   /* Game > Restart (a set on one PC restarts together instead: engine/ss22_host.c) */
         save_and_close();
+        if (restart) link_host_relaunch();                    /* the same program again (it was only closing: Restart = Exit) */
     }
 #endif
     return 0;

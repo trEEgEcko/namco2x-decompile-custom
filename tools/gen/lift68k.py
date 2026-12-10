@@ -222,15 +222,15 @@ class Lifter:
             if m:
                 s, d = int(m.group(2)) * 4 + 3, int(m.group(3)) * 4 + 3
                 return ['RS1(0x%X, rr_%s((uint32_t)RG1(0x%X), (uint32_t)RG1(0x%X)));' % (d, m.group(1), d, s)]
-            m = re.match(r'(abcd|sbcd) -\(A(\d)\),-\(A(\d)\)$', ins.text)       # the memory form too (Ridge Racer's TIME countdown,
-            if m:                                                              # sbcd -(A3),-(A2) at 0x11FCC: it went 50 -> 4F -> 4E ...)
-                ys, xs = int(m.group(2)), int(m.group(3))
-                ry, rx = 0x20 + ys * 4, 0x20 + xs * 4
-                dy, dx = (2 if ys == 7 else 1), (2 if xs == 7 else 1)        # (A7 stays word aligned)
-                self.note('%s memory form' % m.group(1))
-                return ['RS4(0x%X, RG4(0x%X) - %d); RS4(0x%X, RG4(0x%X) - %d);' % (ry, ry, dy, rx, rx, dx),
-                        '{ uint32_t s_ = (uint32_t)MRD1((uint32_t)RG4(0x%X)), d_ = (uint32_t)MRD1((uint32_t)RG4(0x%X)); MWR1((uint32_t)RG4(0x%X), rr_%s(d_, s_)); }'
-                        % (ry, rx, rx, m.group(1))]
+            # the memory form, -(Ay),-(Ax): the same arithmetic (Winning Run's lap clock is a chain of these; the p-code's binary add drifted
+            # its milliseconds). Source first decremented, then destination; a byte step of A7 is 2.
+            m = re.match(r'(abcd|sbcd) -\((A\d|SP)\),-\((A\d|SP)\)$', ins.text)
+            if m:
+                rs, rd = (7 if m.group(n) == 'SP' else int(m.group(n)[1]) for n in (2, 3))
+                ds, dd = (2 if r == 7 else 1 for r in (rs, rd))
+                return ['{ const uint32_t s_ = (uint32_t)RG4(0x%X) - %d; RS4(0x%X, s_); const uint32_t d_ = (uint32_t)RG4(0x%X) - %d; RS4(0x%X, d_);'
+                        ' const uint32_t v_ = MRD1(s_); MWR1(d_, rr_%s(MRD1(d_), v_)); }'
+                        % (0x20 + rs * 4, ds, 0x20 + rs * 4, 0x20 + rd * 4, dd, 0x20 + rd * 4, m.group(1))]
         if mn == 'stop':                                                  # wait for an interrupt: the scheduler runs until one is taken
             m = re.search(r'#(-?0x[0-9a-fA-F]+|-?\d+)', ins.text)
             sr = int(m.group(1), 0) & 0xFFFF if m else 0x2000
@@ -446,6 +446,8 @@ class Lifter:
             else:
                 for k, o in enumerate(i.ops):
                     body.append('  P_%X_%d: %s' % (i.addr, k, self.op(i, k, o)))
+            if re.match(r'^(lea \(0x[0-9a-f]+\)\.[wl]|movea?\.l #0x[0-9a-f]+),SP$', i.text):   # SP loaded with a fixed address (engine/lift_rt.h)
+                body.append('  RR_SP_RESET(0x%XU);' % (i.addr + i.len))
             body.append('  A_END_%X: ;' % i.addr)
             nxt = ins[n + 1].addr if n + 1 < len(ins) else None
             if i.ft is not None and not terminal and i.ft != nxt:      # the next instruction in memory is not the next one here

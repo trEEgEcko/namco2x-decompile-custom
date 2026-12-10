@@ -67,3 +67,19 @@ D05E-D067 data
 000351AC
 0004522C
 0002DF50
+# the mode-dispatch stubs only Dogfight / the other non-arcade modes reach (tables at 0x3bb6c, 0x3bf54, 0x3c18a.., jmp ([A0],D0w*4) at 0x3bace)
+0002DDF6
+0002DE58
+0002DE86
+0002DEAC
+0002DEDE
+0002DFF8
+# spawn-record routines (records 8000 FFC4 <routine>): the ones the other game modes' missions use
+00200314
+00200598
+00200D70
+00200E94
+00201778
+00201848
+00201A28
+00201B0C

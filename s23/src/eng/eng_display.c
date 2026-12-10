@@ -15,21 +15,15 @@ eng_display_t g_eng_disp = { 0, 0, 2, 640, 480, 1, 0, 100 };
 static SDL_Window *win;
 static void (*volume_hook)(int);
 
-static const struct { int w, h; } res_list[] = {
-    { 640, 480 }, { 0, 0 },                                 /* the board; native (window pixels) */
-    { 800, 600 }, { 960, 720 }, { 1024, 768 }, { 1280, 960 }, { 1440, 1080 }, { 1600, 1200 }, { 1920, 1440 },
-    { 1280, 720 }, { 1600, 900 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 },
-    { 1280, 800 }, { 1920, 1200 }, { 2560, 1080 }, { 3440, 1440 },
-};
-#define NRES ((int)(sizeof res_list / sizeof res_list[0]))
+#include "../../../engine/eng_reslist.h"   /* the resolutions: the presets plus the display's own modes (custom ones too) */
 static const char *winmode_name[3] = { "Windowed", "Fullscreen (desktop)", "Fullscreen (exclusive)" };
 static const char *aspect_cfg[4]   = { "stretch", "4:3", "8:7", "16:9" };
 static const char *aspect_name_[4] = { "Stretch to window", "4:3", "8:7", "16:9" };
 static const char *scaling_cfg[3]  = { "smooth", "sharp", "integer" };
 static const char *scaling_name_[3] = { "Smooth", "Sharp", "Integer" };
 
-int  eng_disp_res_count(void) { return NRES; }
-void eng_disp_res_get(int i, int *w, int *h) { if (i < 0 || i >= NRES) i = 0; *w = res_list[i].w; *h = res_list[i].h; }
+int  eng_disp_res_count(void) { const eng_res_t *l; return eng_res_list(win, &l); }
+void eng_disp_res_get(int i, int *w, int *h) { const eng_res_t *l; const int n = eng_res_list(win, &l); if (i < 0 || i >= n) i = 0; *w = l[i].w; *h = l[i].h; }
 void eng_disp_res_label(int w, int h, char *out, size_t n)
 {
     if (h <= 0) snprintf(out, n, "Native (window size)");

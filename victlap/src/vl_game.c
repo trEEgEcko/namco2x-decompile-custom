@@ -52,6 +52,11 @@ static const struct rr_ee_init vl_ee_init[2] = {
                0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x13, 0x12, 0x12, 0x12, 0x12, 0x12, 0x12, 0x08 } },
 };
 
+/* WIDESCREEN HUD (rr_game.h hud_marks): the race HUD's top frame -- the TIME and LAP boxes' corner tiles F38A / F336 / F38A in row 2 --
+ * shows only while racing (measured over a whole race, its results, GAME OVER, the attract and the select screens: never elsewhere).
+ * Without its own marks the game took Rave Racer's gear-ladder cells, never up here, and the HUD stayed in the 4:3 middle */
+static const uint16_t vl_hud_marks[][3] = { { 2, 2, 0xF38A }, { 2, 28, 0xF336 }, { 2, 32, 0xF38A } };
+
 static const rr_game_t vl = {
     .name = "victlap", .title = "Ace Driver: Victory Lap", .cfg_file = "vl_controls.cfg", .nv_file = "vl_eeprom.nv", .entry = L_47C,
     .prg = { "adv2_prguub.6d", "adv2_prgumb.8d", "adv2_prglmb.2d", "adv2_prgllb.4d" },      /* ROM_LOAD32_BYTE offsets 0, 1, 2, 3 */
@@ -71,6 +76,7 @@ static const rr_game_t vl = {
     .gas_max = 0x480, .brake_max = 0x240,             /* ADC.1 (0, 0x480), ADC.2 (0, 0x240) */
     .gas_delta = 120, .brake_delta = 80,              /* PORT_KEYDELTA(120) / (80) */
     .spin_pc = 0, .spin_op = 0,
+    .hud_marks = vl_hud_marks, .n_hud_marks = 3,
     .zips = vl_zips, .nzips = 2, .roms = vl_roms, .nroms = (int)(sizeof vl_roms / sizeof vl_roms[0]),
     .log_file = "victlap.log",
     /* LINK PLAY (our fork): the cabinet number is A6-0x73FC = 0x10000C04 as in Ace Driver (0x2C64C copies it from the settings'

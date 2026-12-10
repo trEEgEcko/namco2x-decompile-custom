@@ -566,7 +566,8 @@ static void render_direct(const s23_render_entry *e)
         p->prioverchar = 2;                               /* MAME 0.289: render_direct_poly works out (cmode == 1 ? 7 : 0), but render_flush draws EVERY
                                                           * polygon with prioverchar 2 -- text the polygon covers is drawn again over it (Angler King's NOTICE) */
         if (s23_game.direct_cmode1_over_text && p->cmode == 1) p->prioverchar = 7;   /* (s23_game.h: 500 GP's title) */
-        p->keyed = s23_game.direct_key_pal && p->color_base == s23_game.direct_key_pal; p->shadow = 0;   /* (s23_game.h) */
+        p->keyed = s23_game.direct_key_pal && p->color_base == s23_game.direct_key_pal ? 1 : s23_game.direct_key_pal2 && p->color_base == s23_game.direct_key_pal2 ? 2 : 0;
+        p->shadow = 0;                                    /* (s23_game.h direct_key_pal / _pal2) */
 		p->nodepth = p->pv[0].p[0] == 1.f && p->pv[1].p[0] == 1.f && p->pv[2].p[0] == 1.f;   /* no depth given (mantissa 0): out of exact depth */
         GNPOLY++;
     }
@@ -734,7 +735,8 @@ static void span(const poly *p, int y, int x0, int x1, const float *s, const flo
             { c = s23_photo_tex[((ty + (uint32_t)p->tbase - (uint32_t)s23_game.photo_page) & 255) * S23_PHOTO_W + (tx & (S23_PHOTO_W - 1))]; pen = 1; }
         else { ty += (uint32_t)p->tbase; c = p->solid ? (tex_lookup(0, 0, 0xFF, tx, ty, &pen), (uint32_t)p->color_base) : tex_lookup(pbase, penshift, penmask, tx, ty, &pen); }
         if (p->solid == 2 && pen != 0) continue;
-        if (p->keyed && (pen == s23_game.direct_key_pen[0] || pen == s23_game.direct_key_pen[1])) continue;   /* (s23_game.h direct_key_pal) */
+        if (p->keyed == 1 && (pen == s23_game.direct_key_pen[0] || pen == s23_game.direct_key_pen[1])) continue;   /* (s23_game.h direct_key_pal) */
+        if (p->keyed == 2 && (pen == s23_game.direct_key_pen2[0] || pen == s23_game.direct_key_pen2[1])) continue;   /* (direct_key_pal2) */
         int r = c >> 16 & 0xFF, g = c >> 8 & 0xFF, b = c & 0xFF;
         const int shmax = s23_game.shade_full ? 255 : p->boost ? 127 : 63; int sh = p->solid ? 64 : (int)(i * ooz); if (sh < 0) sh = 0; if (sh > shmax) sh = shmax;
         r = r * sh >> 6; g = g * sh >> 6; b = b * sh >> 6; if (r > 255) r = 255; if (g > 255) g = 255; if (b > 255) b = 255;

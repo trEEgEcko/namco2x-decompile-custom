@@ -533,7 +533,9 @@ int ss22_main(int argc, char **argv, const ss22_game *g)
     { extern void (*rr_trace_hook)(uint32_t); char pr[64]; snprintf(pr, sizeof pr, "%s_PCRING", g->tag); const char *e = getenv(pr);
       if (e && !getenv(envname)) { pc_ring_frame = atol(e); rr_trace_hook = pc_ring_hook; } }
 #endif
-    const int cab = link_host_prescan(argc, argv);     /* before the log opens: its name */
+    const int cab_cfg = link_host_prescan(argc, argv); /* before the log opens: its name */
+    const int cab = g->link_id_byte < 0 ? 0 : cab_cfg;  /* a game with no link play (no Network page) ignores link.cfg -- one left on in its
+                                                         * folder (by another game, or copied with it) stopped Dirt Dash at the start */
     static char logname[96], title[96];
     if (cab > 0) {
         const char *dot = strrchr(g->logname, '.');
@@ -618,8 +620,8 @@ int ss22_main(int argc, char **argv, const ss22_game *g)
     ss22_board_use(g->board);
     if (!ss22_load_program(rom_dir)) return start_failed("the program ROMs could not be read");
     ss22_hw_init(rom_dir);
+    if (cab_cfg > 0 && cab == 0) fprintf(stderr, "[%s] link play is on in link.cfg, but %s has no link play: this run plays alone\n", g->tag, g->name);
     if (cab > 0) {
-        if (g->link_id_byte < 0) { fprintf(stderr, "[%s] link play: %s's cabinet number is not known yet\n", g->tag, g->name); return 2; }
         static link_host_game lg; lg = (link_host_game){ g->tag, link_raise, link_deliver, g->link_report, g->link_good, g->link_game_id,
                                                          eng_ui_set_hint, link_before_restart, g->link_rx_per_frame };
         if (!link_host_open(&lg)) {

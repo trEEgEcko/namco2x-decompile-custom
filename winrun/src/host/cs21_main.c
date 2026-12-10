@@ -1,0 +1,408 @@
+/*
+ * cs21_main.c -- Winning Run (System 21):
+ *   cs21 <romdir> [--window [N]] [--fullscreen]          the game in a window (engine/ss22_host.c: menu bar, display modes, pacing, sound)
+ *   cs21 <romdir> --frames N [--shots DIR EVERY]         headless (the software picture to PPMs: the exact 496x480 oracle frame)
+ *        [--glshots DIR EVERY [WxH]]                     headless GL picture at WxH (default 496x480) to DIR/fNNNNN_gl.ppm
+ *        [--gldraw WxH]                                  headless, the window's work: the GL picture drawn every frame at WxH,
+ *                                                        no software picture (perf A/B against a plain headless run)
+ *        [--glgate EVERY [DIR]]                          the GL picture at 496x480 against the software one, same frame: per
+ *                                                        frame mean error and % identical pixels (DIR: both pictures + a diff)
+ *   dev: [--ipf N] [--slices N] [--stats EVERY] [--coin F] [--start F] [--play F] (headless scripted cabinet)
+ * Settings: <set>_controls.cfg; the NVRAM (settings, calibration, high scores) in <set>.nv beside it (<set>_cab<N>.nv linked), interactive
+ * runs only; <set> = winrun, winrungp or winrun91 (src/board/wr_set.h).
+ */
+#include "s21_cabinet.h"
+#include "s21_rec.h"
+uint16_t s21_dsp_com_r(uint32_t off);              /* (src/dsp: the comm RAM, for the RAM dumps) */
+#include <stdio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "eng_args.h"
+#include "s21_board.h"
+#include "wr_set.h"
+#include "s21_cpu.h"
+#ifdef S21_WITH_HOST
+#include "ss22_host.h"
+#include "audio_out.h"
+#include "s21_host.h"
+#include "s21_video.h"
+#include "s21_snd.h"
+#include "s21_io.h"
+#include "s21_link.h"
+#include "win_startup.h"
+#include "win_gpu.h"                   /* Windows: run on the discrete GPU of a two-GPU laptop (the exports the drivers look for) */
+#endif
+
+#ifdef S21_WITH_HOST
+#include "eng_gl.h"
+#include "eng_display.h"
+#include "s21_video_int.h"
+const uint8_t *s21_host_picture(void) { return s21_video_rgb(); }
+static int pic_gl = 1;                              /* the window's picture: GL (default) or software (CS_PICTURE=sw) */
+int s21_host_use_gl(void) { return pic_gl; }
+void s21_host_gl_unavailable(void) { if (pic_gl) fprintf(stderr, "[cs21] no GL picture: the software picture\n"); pic_gl = 0; s21_video_set_sw3d(true); }
+bool eng_gl_open_headless(int w, int h);
+bool eng_gl_write_ppm(const char *path, int vw, int vh);
+void ss22_draw(int vw, int vh);                    /* src/host/s21_glutil.c: the picture as the window draws it */
+
+/* --glgate: the GL picture (496x480, drawn into the headless window) against the software picture of the same frame */
+static struct { long frames, px, same; double err; int worst_f; double worst; } gg;
+static void glgate_frame(int f, const char *dir)
+{
+    static uint8_t gl[S21_W * S21_H * 3];
+    if (!s21_video_draw_gl(0, 0, S21_W, S21_H)) { fprintf(stderr, "[GLGATE] no GL picture\n"); exit(1); }
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, S21_W, S21_H, GL_RGB, GL_UNSIGNED_BYTE, gl);
+    const uint8_t *sw = s21_video_rgb();
+    long same = 0; double err = 0;
+    for (int y = 0; y < S21_H; y++) {
+        const uint8_t *g = gl + (size_t)(S21_H - 1 - y) * S21_W * 3, *o = sw + (size_t)y * S21_W * 3;
+        for (int x = 0; x < S21_W; x++, g += 3, o += 3) {
+            const int d = abs(g[0] - o[0]) + abs(g[1] - o[1]) + abs(g[2] - o[2]);
+            if (!d) same++;
+            err += d / 3.0;
+        }
+    }
+    const long n = (long)S21_W * S21_H;
+    gg.frames++; gg.px += n; gg.same += same; gg.err += err;
+    if (err / n > gg.worst) { gg.worst = err / n; gg.worst_f = f; }
+    long nsh = 0, ncond = 0;                         /* what the frame exercises: shadow ops on polygon pixels, z-mixed ones */
+    const uint8_t *g2 = s21v_gl2d();
+    for (long i = 0; i < n; i++) { const unsigned op = g2[i * 4 + 2] | g2[i * 4 + 3] << 8; nsh += op == 0xfffe || op == 0xfffd || op == 0xfffc || op == 0xfffb; ncond += op == 0xfffc || op == 0xfffb || (op >= 0x9000 && op < 0xa000); }
+    fprintf(stderr, "[GLGATE] f%05d quads %d zmix %d shadow-px %ld zmix-px %ld: mean error %.4f/255, identical %.3f %% (%ld px differ)\n", f,
+            s21_video_quads_last(), s21v_zmix(), nsh, ncond, err / n, 100.0 * same / n, n - same);
+    if (dir) {
+        char p[1024];
+        { snprintf(p, sizeof p, "%s/f%05d_quads.txt", dir, f); FILE *qf = fopen(p, "w");     /* the visible frame's quads, for offline checks */
+          int nq; const uint16_t *qc; const int *qz; const s21_quad *qq = s21v_vis_quads(&nq, &qc, &qz);
+          for (int k = 0; qf && k < nq; k++) {
+              for (int i = 0; i < 4; i++) fprintf(qf, "%d %d %d ", qq[k].sx[i], qq[k].sy[i], qq[k].z[i]);
+              fprintf(qf, "%u %u %d\n", qq[k].color, qc[k], qz[k]);
+          }
+          if (qf) fclose(qf); }
+        snprintf(p, sizeof p, "%s/f%05d_sw.ppm", dir, f); s21_video_write_ppm(p);
+        snprintf(p, sizeof p, "%s/f%05d_gl.ppm", dir, f); eng_gl_write_ppm(p, S21_W, S21_H);
+    }
+}
+static void glgate_summary(void)
+{
+    if (!gg.frames) return;
+    fprintf(stderr, "[GLGATE] %ld frames: mean error %.4f/255, identical %.4f %% of %ld px; worst frame f%05d %.4f/255\n", gg.frames,
+            gg.err / gg.px, 100.0 * gg.same / gg.px, gg.px, gg.worst_f, gg.worst);
+}
+static int snd_live, g_ff;                    /* g_ff: fast-forwarding a replay (no sound) */
+static void snd_set_output(bool live) { snd_live = live; }
+static void keep_crash(void)                       /* the first trap (engine/lift_cpu.c): this session's recording kept beside the log */
+{
+    if (s21_rec_copy("crash.rec")) { FILE *c = fopen("crash.log", "a"); if (c) { fprintf(c, "  (the session up to it: crash.rec -- \"Jump to crash.bat\" replays it)\n"); fclose(c); } }
+}
+extern double (*s21_dsp_speed_hook)(void);
+static void input_init(void) { s21_input_init(); s21_cabinet_init(); s21_dsp_speed_hook = s21_cabinet_dsp_speed; }
+static const ss22_host_game game = {
+    .title = WR_TITLE, .cfg_file = WR_ID "_controls.cfg", .tag = WR_TAG, .shot_prefix = WR_ID,
+    .input_init = input_init, .input_page = s21_input_page, .input_event = s21_input_event,
+    .input_update = s21_input_update, .input_neutral = s21_input_neutral, .snd_set_output = snd_set_output,
+    .no_link = WR_SET_N == 0,                       /* the 1988 set has no cabinet link; Suzuka GP and '91 do (src/link) */
+    .extra_page = s21_cabinet_page, .overlay = s21_cabinet_overlay, .hide_pointer = s21_cabinet_hide_pointer,   /* src/host/s21_cabinet.c */
+    .settings_changed = s21_cabinet_init,           /* copies on one PC: another copy's menu changed the Cabinet page */
+};
+/* the sound board makes 48 kHz stereo (src/snd); engine/audio_out.c takes the C352's 85,333 Hz four-channel stream, so it is
+ * stretched to that rate (linear). TODO (HARD RULE 3): an input-rate setting in engine/audio_out.c instead (proposed patch). */
+static void audio_frame(void)
+{
+    static double acc; static int16_t last[2];
+    static int16_t in[2 * 1024], out[4 * 2048];
+    int n = s21_snd_mix(in, 801);                   /* ~one frame of 48 kHz */
+    if (n <= 0) return;
+    { static FILE *mw; static int mo = -1; if (mo < 0) { const char *e = getenv("S21_MIX_RAW"); mo = e && (mw = fopen(e, "wb")); }   /* tests: the final mix, raw 48k stereo */
+      if (mw) fwrite(in, 4, (size_t)n, mw); }
+    acc += n * (85333.333 / 48000.0);
+    int m = (int)acc; acc -= m;
+    if (m > 2048) m = 2048;
+    for (int i = 0; i < m; i++) {
+        double t = (double)i * n / m; int k = (int)t; double f = t - k;
+        for (int c = 0; c < 2; c++) {
+            int a = k == 0 ? last[c] : in[2 * (k - 1) + c], b = in[2 * k + c];
+            out[4 * i + c] = (int16_t)(a + (b - a) * f); out[4 * i + 2 + c] = 0;
+        }
+    }
+    last[0] = in[2 * (n - 1)]; last[1] = in[2 * (n - 1) + 1];
+    if (snd_live && !g_ff) eng_audio_push(out, m);
+}
+#endif
+
+#ifdef S21_WITH_HOST
+#include "link_host.h"
+#include "eng_ui.h"
+bool s21_lanlink_open(bool first_run, void (*save_and_close)(void));   /* src/link/s21_lanlink.c */
+void s21_lanlink_started(void);
+static char g_nvname[64] = WR_ID ".nv";
+static int host_open, g_replaying;               /* --replay: the NVRAM is the recording's, not saved; g_ff: fast-forwarding (no sound) */
+static void save_and_close(void)                    /* the link's safety net restarts the program: keep the settings, close the window */
+{
+    if (!g_replaying && s21_nvram_save(g_nvname)) fprintf(stderr, "[cs21] NVRAM saved to %s\n", g_nvname);
+    if (host_open) { ss22_host_close(); host_open = 0; }
+}
+#endif
+extern int g_eng_disp_native_default, g_eng_tex_filter_known;   /* engine/eng_display.c, engine/tex_bake.c */
+static const eng_ui_rate3d rate3d = { s21_cabinet_rate3d_get, s21_cabinet_rate3d_set, "3D frame rate: the race itself runs at the board's speed either way; 60 fps only draws it more often (the board: 15-36 a second)." };   /* Display > 3D frame rate */
+int main(int argc, char **argv)
+{
+    eng_args_strip(&argc, argv);    /* --set KEY=VALUE: a setting for this run (engine/eng_args.h, GitHub #85) */
+#ifdef S21_WITH_HOST
+    g_eng_disp_native_default = 1;    /* the board is 496x480: draw at the window's size, so the picture is resized once (s21_glutil.c) */
+    g_eng_tex_filter_known = 0;       /* System 21: flat and shaded colour polygons, no textures -- the Display menu has no 3D texture filter row */
+#endif
+#ifdef S21_WITH_HOST
+    /* our fork, the cabinet LAN (src/link/s21_lanlink.c): a linked cabinet has its own log, NVRAM and window title, so copies on one
+     * PC (the test windows) do not share them */
+    const int cab = link_host_prescan(argc, argv);
+    static char logname[64], nvname[64], title[64];
+    if (cab > 0) { snprintf(logname, sizeof logname, WR_ID "_cab%d.log", cab); snprintf(nvname, sizeof nvname, WR_ID "_cab%d.nv", cab);
+                   snprintf(title, sizeof title, WR_TITLE " - Cabinet %d", cab); }
+    else { snprintf(logname, sizeof logname, WR_ID ".log"); snprintf(nvname, sizeof nvname, WR_ID ".nv"); snprintf(title, sizeof title, WR_TITLE); }
+    snprintf(g_nvname, sizeof g_nvname, "%s", nvname);
+    eng_win_startup(logname);           /* Windows: the program's own folder, the log beside the .exe, real pixel sizes (a no-op elsewhere) */
+    static char *dflt[] = { NULL, "extracted", "--window", NULL };
+    if (argc == 1) { dflt[0] = argv[0]; argv = dflt; argc = 3; }   /* no arguments (a double-click, the Windows how-to): play, in a window */
+#endif
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s <romdir> [--window [N]] [--fullscreen] [--frames N] [--shots DIR EVERY]\n", argv[0]);
+        return 2;
+    }
+    const char *romdir = argv[1], *shots = NULL, *glshots = NULL, *glgate_dir = NULL;
+    int glshot_every = 0, glshot_w = 496, glshot_h = 480, glgate = 0, gldraw = 0;
+    int coin_f = -1, start_f = -1, play_f = -1;
+    const char *rep_path = NULL, *rec_path = NULL; int rep_last = -1, handover = -1;
+    int frames = -1, stats = 0, window = 0, scale = 0, fs = 0, every = 60;
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--window")) { window = 1; if (i + 1 < argc && argv[i + 1][0] >= '1' && argv[i + 1][0] <= '9') scale = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--fullscreen")) { window = 1; fs = 1; }
+        else if (!strcmp(argv[i], "--shots") && i + 2 < argc) { shots = argv[++i]; every = atoi(argv[++i]); }
+        else if (!strcmp(argv[i], "--glshots") && i + 2 < argc) {
+            glshots = argv[++i]; glshot_every = atoi(argv[++i]);
+            if (i + 1 < argc && sscanf(argv[i + 1], "%dx%d", &glshot_w, &glshot_h) == 2) i++;
+        }
+        else if (!strcmp(argv[i], "--gldraw") && i + 1 < argc) { gldraw = 1; sscanf(argv[++i], "%dx%d", &glshot_w, &glshot_h); }
+        else if (!strcmp(argv[i], "--glgate") && i + 1 < argc) {
+            glgate = atoi(argv[++i]);
+            if (i + 1 < argc && argv[i + 1][0] != '-') glgate_dir = argv[++i];
+        }
+        else if (!strcmp(argv[i], "--ipf") && i + 1 < argc) setenv("S21_IPF", argv[++i], 1);
+        else if (!strcmp(argv[i], "--slices") && i + 1 < argc) setenv("S21_SLICES", argv[++i], 1);
+        else if (!strcmp(argv[i], "--stats") && i + 1 < argc) stats = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--coin") && i + 1 < argc) coin_f = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--start") && i + 1 < argc) start_f = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--play") && i + 1 < argc) play_f = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--replay") && i + 1 < argc) rep_path = argv[++i];
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) rec_path = argv[++i];
+#ifdef S21_WITH_HOST
+        else if (link_host_arg(argc, argv, &i)) {}     /* --link N, --link-cabinets, --mute, ... (engine/link_host.c) */
+#endif
+        else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
+    }
+    if (frames < 0) frames = window ? 0x7FFFFFFF : 600;
+#ifdef S21_WITH_HOST
+    if (!(romdir = cs21_rom_setup(romdir, window))) return 1;   /* first run: the chips out of MAME's zips (src/host/cs21_roms.c) */
+#endif
+    if (!s21_init(romdir)) return 1;
+#ifdef S21_WITH_HOST
+    s21_board_quad_hooks((void (*)(const void *))s21_video_quad, s21_video_swap);
+    { const char *e = getenv("CS_PICTURE"); if (e && !strcmp(e, "sw")) pic_gl = 0; }
+    int vmode = S21_OUT_SW;                         /* headless: the software picture, the oracle (--shots) */
+    { const char *e = getenv("CS_NVRAM");             /* tests: a headless run from a given NVRAM file (read only) */
+      if (!window && e && s21_nvram_load(e)) fprintf(stderr, "[cs21] NVRAM from %s (not saved)\n", e); }
+    bool nv_loaded = false;
+    if (window) { nv_loaded = s21_nvram_load(nvname); if (nv_loaded) fprintf(stderr, "[cs21] NVRAM from %s\n", nvname); }
+    if (rep_path) {                                 /* a recorded session (src/host/s21_rec.c): its NVRAM, its inputs */
+        if ((rep_last = s21_rep_open(rep_path)) < 0) {
+            if (window) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WR_TITLE, "That recording could not be read.", NULL);
+            fprintf(stderr, "[cs21] %s is not a " WR_TITLE " recording\n", rep_path); return 2;
+        }
+        g_replaying = 1; nv_loaded = true;
+        handover = window ? (rep_last > 600 ? rep_last - 600 : 0) : rep_last;   /* a window: the player takes over 10 s before its end */
+        fprintf(stderr, "[cs21] replaying %s (%d frames)\n", rep_path, rep_last);
+    }
+    if (window || rec_path) {                       /* every played session is recorded: a crash keeps it as crash.rec, F9 as a capture */
+        if (s21_rec_start(rec_path ? rec_path : WR_ID "_session.rec")) {
+            extern bool (*g_ss22_capture_rec)(const char *);
+            g_ss22_capture_rec = s21_rec_copy; s21_cpu0_set_crash_hook(keep_crash); s21_cpu1_set_crash_hook(keep_crash); s21_cpu2_set_crash_hook(keep_crash);
+        }
+    }
+    if (!s21_lanlink_open(!nv_loaded, save_and_close)) {
+        if (window) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WR_TITLE, "The link could not start.\n\nUsually another copy of the game is still running as the same cabinet: close it, or restart the PC, and try again.\n\nDetails are in the log file beside the program.", NULL);
+        return 2;
+    }
+    if (window) {
+        if (!ss22_host_open(&game, scale, fs)) return 1;
+        eng_ui_set_rate3d(&rate3d);
+        host_open = 1;
+    } else if (glshots || glgate || gldraw) {
+        if (glgate) { glshot_w = S21_W; glshot_h = S21_H; }
+        if (!eng_gl_open_headless(glshot_w, glshot_h)) return 1;
+        vmode = gldraw ? S21_OUT_GL : S21_OUT_BOTH;
+        if (gldraw) s21_video_set_sw3d(false);
+        { const char *e = getenv("ENG_WIDESCREEN"); if (e) g_eng_disp.wide = atoi(e) != 0; }   /* Hor+ widescreen in the GL shots (window: the cfg) */
+        { extern int g_eng_hud_edges_on; const char *e = getenv("ENG_WIDE_HUD"); if (e) g_eng_hud_edges_on = atoi(e) != 0; }   /* tests: the Widescreen HUD row (window: the cfg) */
+    }
+    if (g_link_mute) eng_audio_set_volume(0);       /* --mute: a test window that is not cabinet 1 */
+    link_host_gather(title, window ? SDL_GL_GetCurrentWindow() : NULL, window ? eng_ui_set_hint : NULL, window ? ss22_host_message : NULL);
+                                                    /* linked: the cabinets start together, as boards switched on together */
+    s21_lanlink_started();                          /* alone in the session: play on its own (src/link/s21_lanlink.c) */
+    if (shots) mkdir(shots, 0755);
+    if (glshots) mkdir(glshots, 0755);
+    if (glgate_dir) mkdir(glgate_dir, 0755);
+#else
+    if (window || shots) { fprintf(stderr, "this build has no window or picture\n"); return 2; }
+#endif
+    for (int f = 0; f < frames; f++) {
+#ifdef S21_WITH_HOST
+        if (!window && getenv("S21_SCRIPT")) {           /* tests: S21_SCRIPT="frame:X:Y:H:B:C:D;..." (hex) -- from that frame on the gas at X, the wheel at Y
+                                                            and the given bits HELD (active low) on ports H (shift down 0x08, up 0x20), B (start 0x20), C
+                                                            (coin 0x20), DSW (test 0x01); S21_NV_OUT=file saves the NVRAM at the end */
+            static char scr[2048]; static int ok = -1;
+            if (ok < 0) { snprintf(scr, sizeof scr, "%s", getenv("S21_SCRIPT")); ok = 1; }
+            unsigned x = 0x80, y = 0x80, h = 0, b = 0, c = 0, d = 0;
+            for (const char *p = scr; p && *p; ) {
+                int sf; unsigned px, py, ph, pb, pc, pd;
+                if (sscanf(p, "%d:%x:%x:%x:%x:%x:%x", &sf, &px, &py, &ph, &pb, &pc, &pd) == 7 && sf <= f) { x = px; y = py; h = ph; b = pb; c = pc; d = pd; }
+                p = strchr(p, ';'); if (p) p++;
+            }
+            s21_inputs in; s21_io_default_inputs(&in);
+            in.an[1] = (uint8_t)x; in.an[2] = (uint8_t)y;
+            in.mcuh &= (uint8_t)~h; in.mcub &= (uint8_t)~b; in.mcuc &= (uint8_t)~c; in.dsw &= (uint8_t)~d;
+            s21_io_set_inputs(&in);
+        } else
+        if (!window && getenv("CS_DEBUG") && coin_f < 0 && start_f < 0 && play_f < 0) {   /* tests: held inputs headless (CS_TEST_*) */
+            s21_inputs in; s21_io_default_inputs(&in);
+            static int init, an_from = 0, an_to = 0x7FFFFFFF, tan_set; static unsigned tan[4];
+            if (!init) {                     /* CS_TEST_AN=a0,a1,a2,a3 [CS_TEST_AN_AT=from:to] */
+                init = 1; const char *e = getenv("CS_TEST_AN"); tan_set = e && sscanf(e, "%x,%x,%x,%x", &tan[0], &tan[1], &tan[2], &tan[3]) == 4;
+                e = getenv("CS_TEST_AN_AT"); if (e) sscanf(e, "%d:%d", &an_from, &an_to);
+            }
+            if (tan_set && f >= an_from && f < an_to) for (int a = 0; a < 4; a++) in.an[a] = (uint8_t)tan[a];
+            { static int hf = -1, ht, hm, hp, dm = -1;       /* CS_TEST_H=from:to:mcuh-bits[:mcub-bits] held (active low); CS_TEST_DSW=bits ON */
+              if (hf == -1) { const char *e = getenv("CS_TEST_H"); hf = -2; if (e) sscanf(e, "%d:%d:%x:%x", &hf, &ht, &hm, &hp); e = getenv("CS_TEST_DSW"); dm = e ? (int)strtol(e, NULL, 16) : 0; }
+              if (f >= hf && f < ht) { in.mcuh &= (uint8_t)~hm; in.mcub &= (uint8_t)~hp; }
+              { static int c0 = -2, c1, cv; if (c0 == -2) { const char *e = getenv("CS_TEST_C"); c0 = -1; if (e) sscanf(e, "%d:%d:%x", &c0, &c1, &cv); }   /* CS_TEST_C=from:to:mcuc-bits held */
+                if (f >= c0 && f < c1) in.mcuc &= (uint8_t)~cv; }
+              { static int dat = -1; if (dat < 0) { const char *e = getenv("CS_TEST_DSW_AT"); dat = e ? atoi(e) : 0; }   /* from that frame on */
+                if (f >= dat) in.dsw &= (uint8_t)~dm; } }
+            s21_io_set_inputs(&in);
+        }
+        if (!window && (coin_f >= 0 || start_f >= 0 || play_f >= 0)) {   /* headless scripted cabinet: coins, Start, then full gas */
+            s21_inputs in; s21_io_default_inputs(&in);
+            static int ncoin = -1; if (ncoin < 0) { const char *e = getenv("S21_COINS"); ncoin = e ? atoi(e) : 2; }   /* tests: how many coins, 3 s apart */
+            if (coin_f >= 0 && f >= coin_f && f < coin_f + 180 * ncoin && (f - coin_f) % 180 < 10) in.mcuc &= (uint8_t)~0x20;
+            static int se = -1; if (se < 0) { const char *e = getenv("S21_START_EVERY"); se = e ? atoi(e) : 600; }   /* tests: how often START (continues) */
+            if (start_f >= 0 && f >= start_f && (f - start_f) % se < 6) in.mcub &= (uint8_t)~0x20;   /* Start again every 10 s */
+            if (play_f >= 0 && f >= play_f) {
+                in.an[1] = 0x40;                                                  /* full gas, the wheel weaving gently */
+                { static int amp = -1; if (amp < 0) { const char *e = getenv("WR_WEAVE"); amp = e ? atoi(e) : 0; }   /* tests: WR_WEAVE=n, the wheel weaving n counts */
+                  in.an[2] = (uint8_t)(0x80 + (int)(amp * sin(f / 40.0))); }
+                static int tan_set = -1; static unsigned tan[4];   /* CS_TEST_AN=an0,an1,an2,an3 (hex): hold the levers there (tests) */
+                if (tan_set < 0) { const char *e = getenv("CS_TEST_AN"); tan_set = e && sscanf(e, "%x,%x,%x,%x", &tan[0], &tan[1], &tan[2], &tan[3]) == 4; }
+                if (tan_set) for (int a = 0; a < 4; a++) in.an[a] = (uint8_t)tan[a];
+            }
+            s21_io_set_inputs(&in);
+        }
+        int vw = 496, vh = 480;
+        if (window) { eng_disp_render_size(&vw, &vh); s21_view_for(vw, vh); }   /* Hor+: the DSPs' view for the picture */
+        else if (glshots || gldraw) { vw = glshot_w; vh = glshot_h; s21_view_for(vw, vh); }
+        if (g_replaying && f <= handover) {         /* the recording's inputs and view, not the player's */
+            s21_rep_apply(f, &vw, &vh); s21_view_for(vw, vh);
+            g_ff = window && f < handover - 120;
+            if (window && f == 0) eng_ui_set_hint("JUMPING TO 10 SECONDS BEFORE THE CRASH...", 60 * 600);
+            if (window && f == handover) { eng_ui_set_hint("YOUR TURN: 10 SECONDS BEFORE THE CRASH", 60 * 6); g_ff = 0; }
+        }
+        s21_rec_frame(f, vw, vh);
+        { static int np = -1; static char pk[16]; static uint32_t pa[16]; static uint16_t pv[16];   /* tests: S21_POKE=m|s|x:addr:val,.. held each frame */
+          if (np < 0) { np = 0; const char *e = getenv("S21_POKE"); while (e && *e && np < 16) { char c; unsigned a, v; if (sscanf(e, "%c:%x:%x", &c, &a, &v) == 3) { pk[np] = c; pa[np] = a; pv[np] = (uint16_t)v; np++; } e = strchr(e, ','); if (e) e++; } }
+          for (int i = 0; i < np; i++) {
+              if (pk[i] == 'm') g_s21.mram[(pa[i] - 0x100000) >> 1] = pv[i];
+              else if (pk[i] == 's') g_s21.sram[(pa[i] - 0x100000) >> 1] = pv[i];
+              else g_s21.shared[(pa[i] - 0x900000) >> 1] = pv[i];
+          } }
+        { static int rq = -2; static int rf, ra, rs, rc;   /* tests: S21_SNDREQ=frame:area:slot:code (hex area 200/400/800): one sound request */
+          if (rq == -2) { const char *e = getenv("S21_SNDREQ"); rq = e && sscanf(e, "%d:%x:%x:%x", &rf, &ra, &rs, &rc) == 4; }
+          if (rq == 1 && f == rf) { g_s21.dpram[(ra + 4 * rs) >> 1] = (uint8_t)rc; g_s21.dpram[(ra + 4 * rs + 2) >> 1] = 0x40; } }
+#endif
+        { static int prev_test = -1; s21_inputs ti; s21_io_get_inputs(&ti);   /* the Test switch flipped: the board restarts (the title's 3D logo
+                                                                                 * otherwise stays over the test menu, which draws no 3D) */
+          const int t = !(ti.dsw & 1); if (prev_test >= 0 && t != prev_test) s21_board_reset(); prev_test = t; }
+        s21_run_frame();
+#ifdef S21_WITH_HOST
+        link_host_frame((uint32_t)f + 1, !window);  /* linked: the log, the safety net, real-time pacing headless (engine/link_host.c) */
+#endif
+        { static int every = -1; static const char *dir; if (every < 0) { const char *e = getenv("CS_RAMDUMP"); every = e ? atoi(e) : 0; dir = getenv("CS_RAMDUMP_DIR"); }
+          if (every > 0 && dir && (f + 1) % every == 0) {    /* tests: the master's work RAM (big-endian words) every N frames */
+              char p[512]; snprintf(p, sizeof p, "%s/m%05d.bin", dir, f + 1); FILE *o = fopen(p, "wb");
+              if (o) { for (int i = 0; i < 0x8000; i++) { uint8_t b2[2] = { (uint8_t)(g_s21.mram[i] >> 8), (uint8_t)g_s21.mram[i] }; fwrite(b2, 1, 2, o); } fclose(o); }
+              snprintf(p, sizeof p, "%s/s%05d.bin", dir, f + 1); o = fopen(p, "wb");   /* the slave's work RAM, then the shared RAM */
+              if (o) { for (int i = 0; i < 0x20000; i++) { uint8_t b2[2] = { (uint8_t)(g_s21.sram[i] >> 8), (uint8_t)g_s21.sram[i] }; fwrite(b2, 1, 2, o); } fclose(o); }
+              snprintf(p, sizeof p, "%s/x%05d.bin", dir, f + 1); o = fopen(p, "wb");
+              if (o) { for (int i = 0; i < 0x8000; i++) { uint8_t b2[2] = { (uint8_t)(g_s21.shared[i] >> 8), (uint8_t)g_s21.shared[i] }; fwrite(b2, 1, 2, o); } fclose(o); }
+              snprintf(p, sizeof p, "%s/d%05d.bin", dir, f + 1); o = fopen(p, "wb");   /* the I/O MCU's dual-port RAM, as the 68000 reads it */
+              if (o) { for (int i = 0; i < 0x800; i++) { uint8_t b2[2] = { 0, g_s21.dpram[i] }; fwrite(b2, 1, 2, o); } fclose(o); }
+              snprintf(p, sizeof p, "%s/c%05d.bin", dir, f + 1); o = fopen(p, "wb");   /* the DSP comm RAM bank the 68000 sees */
+              if (o) { for (int i = 0; i < 0x800; i++) { const uint16_t v = s21_dsp_com_r(i); uint8_t b2[2] = { (uint8_t)(v >> 8), (uint8_t)v }; fwrite(b2, 1, 2, o); } fclose(o); }
+              snprintf(p, sizeof p, "%s/g%05d.bin", dir, f + 1); o = fopen(p, "wb");   /* the GPU's work RAM */
+              if (o) { for (int i = 0; i < 0x10000; i++) { uint8_t b2[2] = { (uint8_t)(g_s21.gram[i] >> 8), (uint8_t)g_s21.gram[i] }; fwrite(b2, 1, 2, o); } fclose(o); }
+              snprintf(p, sizeof p, "%s/k%05d.bin", dir, f + 1); o = fopen(p, "wb");   /* the GPU comm RAM (master / slave 0x600000) */
+              if (o) { for (int i = 0; i < 0x8000; i++) { uint8_t b2[2] = { (uint8_t)(g_s21.gcom[i] >> 8), (uint8_t)g_s21.gcom[i] }; fwrite(b2, 1, 2, o); } fclose(o); } } }
+#ifdef S21_WITH_HOST
+        if (window) {                                /* the window: only the picture it shows */
+            if (pic_gl) s21_video_set_sw3d(false);
+            s21_video_end_frame(pic_gl ? S21_OUT_GL : S21_OUT_SW);
+        } else s21_video_end_frame(vmode);
+        audio_frame();
+        if (glgate && (f + 1) % glgate == 0) glgate_frame(f + 1, glgate_dir);
+        if (gldraw) { ss22_draw(glshot_w, glshot_h); if (!getenv("CS_NOFINISH")) glFinish(); }   /* glFinish: the frame done before the next, as a swap would */
+        if (glshots && glshot_every > 0 && (f + 1) % glshot_every == 0) {
+            char p[1024]; snprintf(p, sizeof p, "%s/f%05d_gl.ppm", glshots, f + 1);
+            ss22_draw(glshot_w, glshot_h);              /* as the window draws it: 4:3, pillarboxed when wider */
+            eng_gl_write_ppm(p, glshot_w, glshot_h);
+        }
+        if (shots && every > 0 && (f + 1) % every == 0) {
+            char p[1024]; snprintf(p, sizeof p, "%s/f%05d.ppm", shots, f + 1);
+            s21_video_write_ppm(p);
+        }
+        if (window && (!g_ff || f % 30 == 0) && !ss22_host_frame()) break;   /* fast-forwarding a replay: the window every 30th frame */
+#endif
+        { static char dl[256]; static int di = -1;           /* tests: S21_RAMDUMP=f1,f2,..: master work RAM 0x100000-0x10FFFF to ram_<f>.bin */
+          if (di < 0) { di = 0; const char *e = getenv("S21_RAMDUMP"); snprintf(dl, sizeof dl, ",%s,", e ? e : ""); }
+          char k[16]; snprintf(k, sizeof k, ",%d,", f + 1);
+          if (strstr(dl, k)) { char p[64]; snprintf(p, sizeof p, "ram_%05d.bin", f + 1); FILE *o = fopen(p, "wb");
+              for (uint32_t a = 0x100000; o && a < 0x110000; a += 2) { uint16_t v = (uint16_t)s21_bus_read(0, a, 2); fputc(v >> 8, o); fputc(v & 0xFF, o); }
+              if (o) fclose(o); } }
+        if (stats && (f + 1) % stats == 0)
+            fprintf(stderr, "[cs21] frame %d: ins master %llu slave %llu gpu %llu (%s), traps %u/%u/%u, video %d\n", f + 1,
+                    (unsigned long long)g_s21.ins[0], (unsigned long long)g_s21.ins[1], (unsigned long long)g_s21.ins[2],
+                    g_s21.sub_reset ? "held" : "running", s21_cpu0_traps(), s21_cpu1_traps(), s21_cpu2_traps(), g_s21.video_on);
+        if (stats && (f + 1) % stats == 0 && getenv("S21_STACKLOG")) {    /* tests: where each 68000 is -- its stack's top (return addresses) */
+            for (int c = 0; c < 3; c++) {
+                const uint32_t sp = c == 2 ? s21_cpu2_reg(0x3C) : c ? s21_cpu1_reg(0x3C) : s21_cpu0_reg(0x3C);
+                fprintf(stderr, "[cs21]   %s pc %06X sp %08X:", c == 2 ? "gpu   " : c ? "slave " : "master", c == 2 ? s21_cpu2_pc() : c ? s21_cpu1_pc() : s21_cpu0_pc(), sp);
+                for (int k = 0; k < 8; k++) fprintf(stderr, " %08X", s21_bus_read(c, sp + 4 * k, 4));
+                fprintf(stderr, "\n");
+            }
+            { static char w[512]; static int n = -1; static uint32_t wa[16];   /* S21_WATCH=addr,addr,..: master-bus words to print with it */
+              if (n < 0) { n = 0; const char *e = getenv("S21_WATCH"); if (e) { snprintf(w, sizeof w, "%s", e);
+                  for (char *p = w; p && *p && n < 16; ) { wa[n++] = (uint32_t)strtoul(p, NULL, 16); p = strchr(p, ','); if (p) p++; } } }
+              if (n) { fprintf(stderr, "[cs21]   watch"); for (int k = 0; k < n; k++) fprintf(stderr, " %06X=%04X", wa[k], s21_bus_read(0, wa[k], 2)); fprintf(stderr, "\n"); } }
+        }
+    }
+#ifdef S21_WITH_HOST
+    glgate_summary();
+    if (window) {
+        const bool restart = ss22_host_restart_requested();   /* File > Restart (a set on one PC restarts together instead: engine/ss22_host.c) */
+        save_and_close();
+        if (restart) link_host_relaunch();
+    }
+    if (!window && getenv("S21_NV_OUT") && s21_nvram_save(getenv("S21_NV_OUT"))) fprintf(stderr, "[cs21] NVRAM saved to %s\n", getenv("S21_NV_OUT"));
+#endif
+    return 0;
+}

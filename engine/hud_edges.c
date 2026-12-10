@@ -48,6 +48,19 @@ static bool     have_scan;
 
 static int uf_find(int *p, int a) { while (p[a] != a) { p[a] = p[p[a]]; a = p[a]; } return a; }
 
+static const int (*zones)[4];
+static int n_zones;
+void eng_hud_set_text_zones(const int (*z)[4], int n) { zones = z; n_zones = z ? n : 0; }
+static const int (*push)[5];
+static int n_push;
+void eng_hud_set_text_push(const int (*z)[5], int n) { push = z; n_push = z ? n : 0; }
+static int push_of(int cell)                       /* the push zone a cell's centre lies in, -1 = none: pieces are not joined across a zone's edge */
+{
+    const int x = (cell % GW) * CELL + CELL / 2, y = (cell / GW) * CELL + CELL / 2;
+    for (int z = 0; z < n_push; z++) if (x >= push[z][0] && x < push[z][2] && y >= push[z][1] && y < push[z][3]) return z;
+    return -1;
+}
+
 void eng_hud_text_scan(const uint8_t *occ)
 {
     static int parent[GW * GH], minx[GW * GH], maxx[GW * GH];
@@ -70,6 +83,7 @@ void eng_hud_text_scan(const uint8_t *occ)
             for (int k = 0; k < 4; k++) {
                 const int nx = cx + nb[k][0], ny = cy + nb[k][1];
                 if (nx < 0 || nx >= GW || ny >= GH || !drawn[ny * GW + nx]) continue;
+                if (n_push && push_of(a) != push_of(ny * GW + nx)) continue;
                 const int ra = uf_find(parent, a), rb = uf_find(parent, ny * GW + nx);
                 if (ra != rb) parent[rb] = ra;
             }
@@ -100,7 +114,7 @@ void eng_hud_text_scan(const uint8_t *occ)
             const int a = cy * GW + cx;
             if (!drawn[a]) continue;
             const int p = cy * GW + prev;
-            if (prev >= 0 && cx - prev <= WORD_GAP + 1 && cshort[p] && cshort[a]) {
+            if (prev >= 0 && cx - prev <= WORD_GAP + 1 && cshort[p] && cshort[a] && (!n_push || push_of(p) == push_of(a))) {
                 /* on the same line: the two pieces overlap by 70% of the shorter one's height (a frame above the text does not) */
                 const int lo = pminy[p] > pminy[a] ? pminy[p] : pminy[a], hi = pmaxy[p] < pmaxy[a] ? pmaxy[p] : pmaxy[a];
                 const int hp = pmaxy[p] - pminy[p] + 1, ha = pmaxy[a] - pminy[a] + 1, hmin = hp < ha ? hp : ha;
@@ -112,7 +126,8 @@ void eng_hud_text_scan(const uint8_t *occ)
             prev = cx;
         }
     }
-    for (int i = 0; i < GW * GH; i++) { minx[i] = 1 << 30; maxx[i] = -1; }
+    static int ylo[GW * GH], yhi[GW * GH];
+    for (int i = 0; i < GW * GH; i++) { minx[i] = 1 << 30; maxx[i] = -1; ylo[i] = 1 << 30; yhi[i] = -1; }
     for (int cy = 0; cy < GH; cy++)
         for (int cx = 0; cx < GW; cx++) {
             const int a = cy * GW + cx;
@@ -120,12 +135,26 @@ void eng_hud_text_scan(const uint8_t *occ)
             const int r = uf_find(parent, a);
             if (cx < minx[r]) minx[r] = cx;
             if (cx > maxx[r]) maxx[r] = cx;
+            if (cy < ylo[r]) ylo[r] = cy;
+            if (cy > yhi[r]) yhi[r] = cy;
         }
     for (int a = 0; a < GW * GH; a++) {
         if (!drawn[a]) { cell_cx[a] = INT16_MIN; continue; }
         const int r = uf_find(parent, a);
         const int x0 = minx[r] * CELL, x1 = (maxx[r] + 1) * CELL;
         cell_cx[a] = (x1 - x0 > 400) ? ENG_SCREEN_W / 2 : (int16_t)((x0 + x1) / 2);      /* a banner across the screen stays */
+        if (n_zones && cell_cx[a] != ENG_SCREEN_W / 2) {                                  /* the game's zones: outside all of them, it stays */
+            const int y0 = ylo[r] * CELL, y1 = (yhi[r] + 1) * CELL;
+            bool in = false;
+            for (int z = 0; z < n_zones && !in; z++) in = x0 >= zones[z][0] && y0 >= zones[z][1] && x1 <= zones[z][2] && y1 <= zones[z][3];
+            if (!in) cell_cx[a] = ENG_SCREEN_W / 2;
+        }
+        if (n_push) {                                                                       /* the game's push zones (hud_edges.h) */
+            const int y0 = ylo[r] * CELL, y1 = (yhi[r] + 1) * CELL;
+            for (int z = 0; z < n_push; z++)
+                if (x0 >= push[z][0] && y0 >= push[z][1] && x1 <= push[z][2] && y1 <= push[z][3]) {
+                    cell_cx[a] = (int16_t)(ENG_SCREEN_W / 2 + (push[z][4] > 0 ? 1 : push[z][4] < 0 ? -1 : 0) * (ENG_HUD_DEADZONE + 1)); break; }
+        }
     }
     have_scan = true;
 }
@@ -135,6 +164,13 @@ void eng_hud_text_scan_rgba(const uint8_t *rgba)
     static uint8_t occ[ENG_SCREEN_W * ENG_SCREEN_H];
     for (int i = 0; i < ENG_SCREEN_W * ENG_SCREEN_H; i++) occ[i] = rgba[i * 4 + 3];
     eng_hud_text_scan(occ);
+}
+
+int eng_hud_text_px_dx(int x, int y)
+{
+    if (!g_eng_hud_e || !have_scan || x < 0 || y < 0 || x >= ENG_SCREEN_W || y >= ENG_SCREEN_H) return 0;
+    const int16_t c = cell_cx[(y / CELL) * GW + x / CELL];
+    return c == INT16_MIN ? 0 : eng_hud_dx(c);
 }
 
 void eng_hud_text_draw(void)
@@ -165,6 +201,7 @@ void eng_hud_text_draw(void)
 static struct { int32_t r[4]; int dx; } win[MAXWIN];
 static int nwin, hud_band = -1;
 static bool hud_zero_depth;
+int (*g_eng_hud_quad_is_hud)(const geo_quad *q);
 
 void eng_hud_quads_scan(const geo_quad *buf, int n, int band, bool zero_depth)
 {
@@ -185,7 +222,8 @@ void eng_hud_quads_scan(const geo_quad *buf, int n, int band, bool zero_depth)
 int eng_hud_quad_piece(const geo_quad *q)
 {
     if (q->direct) return 1;
-    return (hud_band >= 0 && ((q->zsort >> 21) & 7) == hud_band) || (hud_zero_depth && (q->zsort & 0x1FFFFF) == 0);
+    return (hud_band >= 0 && ((q->zsort >> 21) & 7) == hud_band) || (hud_zero_depth && (q->zsort & 0x1FFFFF) == 0)
+        || (g_eng_hud_quad_is_hud && g_eng_hud_quad_is_hud(q));
 }
 
 int eng_hud_quad_dx(const geo_quad *q)
@@ -193,7 +231,8 @@ int eng_hud_quad_dx(const geo_quad *q)
     if (!g_eng_hud_e) return 0;
     const int32_t *c = q->clip;
     if (!eng_clip_full(c)) return eng_hud_dx((c[0] + c[1]) / 2.0);       // in a sub-window: with the window
-    const bool hud_piece = (hud_band >= 0 && ((q->zsort >> 21) & 7) == hud_band) || (hud_zero_depth && (q->zsort & 0x1FFFFF) == 0);
+    const bool hud_piece = (hud_band >= 0 && ((q->zsort >> 21) & 7) == hud_band) || (hud_zero_depth && (q->zsort & 0x1FFFFF) == 0)
+                        || (g_eng_hud_quad_is_hud && g_eng_hud_quad_is_hud(q));
     if (!hud_piece && !q->direct) return 0;                                                       // the world's
     int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
     for (int i = 0; i < q->nrv; i++) {

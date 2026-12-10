@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""c25_translate.py --game pc|rr|tw|dd|tc|cs|am --roms DIR --cov FILE [--cov FILE...] --out FILE --func NAME
+"""c25_translate.py --game pc|rr|tw|dd|tc|cs|am|de|wr|wrgp|wr91 --roms DIR --cov FILE [--cov FILE...] --out FILE --func NAME
                    [--block ADDR ...]
 
 Translate a System 22 / Super System 22 MASTER DSP program -- the C71 BIOS
@@ -38,7 +38,7 @@ chips run different programs at the same addresses, so cybsled generates one fun
 import argparse, os, re, sys
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--game', required=True, choices=['pc', 'rr', 'tw', 'dd', 'tc', 'cs', 'am'])
+ap.add_argument('--game', required=True, choices=['pc', 'rr', 'tw', 'dd', 'tc', 'cs', 'sb', 'sv', 'ac', 'am', 'de', 'wr', 'wrgp', 'wr91'])
 ap.add_argument('--roms', required=True)
 ap.add_argument('--cov', action='append', default=[])
 ap.add_argument('--out')
@@ -67,6 +67,46 @@ if a.game == 'cs':
     rom = bytearray(2 * len(u)); rom[0::2] = u; rom[1::2] = l
     main_block = 0x0
     prog_base = 0x8000
+elif a.game == 'sb':
+    # Starblade (System 21, starblad/): the same C67 and BIOS as Cyber Sled, but the uploaded programs are in the MASTER 68000's program
+    # ROM (ROM_LOAD16_BYTE st2_mpu.mpru even / st2_mpl.mprl odd), Cyber Sled's `count, count words` blocks: the master DSP's at 0x20468
+    # (0xE43 words), the slave DSP's at 0x220F0 (0xE44 words -- word for word Cyber Sled's block 1E16, so its coverage applies retagged).
+    b = open(os.path.join(a.roms, 'c67.bin'), 'rb').read()
+    bios_img = {i: w for i, w in enumerate(words_be(b[:0x2000]))}
+    u = open(os.path.join(a.roms, 'st2_mpu.mpru'), 'rb').read(); l = open(os.path.join(a.roms, 'st2_mpl.mprl'), 'rb').read()
+    rom = bytearray(2 * len(u)); rom[0::2] = u; rom[1::2] = l
+    main_block = 0x20468
+    prog_base = 0x8000
+elif a.game == 'ac':
+    # Air Combat (System 21, aircomb/, US AC2): the C67 programs in the MASTER 68000's ROM as Starblade's (ROM_LOAD16_BYTE ac2-mpr-u.3j
+    # even / ac2-mpr-l.1j odd): the master DSP's block at 0x38326 (0xFAC words), the slave DSP's at 0x3A280 (0xF26 words).
+    b = open(os.path.join(a.roms, 'c67.bin'), 'rb').read()
+    bios_img = {i: w for i, w in enumerate(words_be(b[:0x2000]))}
+    u = open(os.path.join(a.roms, 'ac2-mpr-u.3j'), 'rb').read(); l = open(os.path.join(a.roms, 'ac2-mpr-l.1j'), 'rb').read()
+    rom = bytearray(2 * len(u)); rom[0::2] = u; rom[1::2] = l
+    main_block = 0x38326
+    prog_base = 0x8000
+elif a.game == 'sv':
+    # Solvalou (System 21, solvalou/): Cyber Sled's C67 programs in the DATA ROM (ROM_LOAD16_BYTE sv1-data-u even / -l odd), not the
+    # master ROM as Starblade: master DSP block at data 0xEE000 (0xF0A words, Cyber Sled's), slave DSP block at 0xEFE16 (0xE44, Cyber Sled's 1E16).
+    b = open(os.path.join(a.roms, 'c67.bin'), 'rb').read()
+    bios_img = {i: w for i, w in enumerate(words_be(b[:0x2000]))}
+    u = open(os.path.join(a.roms, 'sv1-data-u.bin'), 'rb').read(); l = open(os.path.join(a.roms, 'sv1-data-l.bin'), 'rb').read()
+    rom = bytearray(2 * len(u)); rom[0::2] = u; rom[1::2] = l
+    main_block = 0xEE000
+    prog_base = 0x8000
+elif a.game in ('de', 'wr', 'wrgp', 'wr91'):
+    # Driver's Eyes (System 21, driveyes/): ONE plain TMS320C25 (MAME namcos21_dsp, no internal ROM) in external program mode; the
+    # master 68000 copies 0x1000 words from its program ROM (de2-mp-ub.3j even / de2-mp-lb.1j odd) at 0x19D34 to program 0 (68000
+    # 0x280000, routine 0x1757E) and lets it run: that whole program is the "BIOS" image here (vectors at 0..), no blocks.
+    # Winning Run (winrun/): the same board; the master copies the program from 0x2C000 (winrun, routine 0x6DD0), 0x1C000 (wrgp: Suzuka
+    # GP, routine 0x79FA), 0x17BDA (wr91: Winning Run '91, routine 0x15874)
+    un, ln, at = {'de': ('de2-mp-ub.3j', 'de2-mp-lb.1j', 0x19D34), 'wr': ('wr2-mpub.3k', 'wr2-mplb.1k', 0x2C000),
+                  'wrgp': ('sg1-mp-ub.3k', 'sg1-mp-lb.1k', 0x1C000), 'wr91': ('r911-mpu.3k', 'r911-mpl.1k', 0x17BDA)}[a.game]
+    u = open(os.path.join(a.roms, un), 'rb').read(); l = open(os.path.join(a.roms, ln), 'rb').read()
+    rom = bytearray(2 * len(u)); rom[0::2] = u; rom[1::2] = l
+    bios_img = {i: w for i, w in enumerate(words_be(rom[at:at + 0x2000]))}
+    main_block = -1
 elif a.game == 'dd':
     # Dirt Dash (Super System 22): two 2 MB chips, MAME ROM_LOAD32_WORD_SWAP -- dt2vera.2 the high word of every long, dt2vera.1 the
     # low, each word byte-swapped (dirtdash/src/dd_mem.c dd_load_program). The master program's count word is at 0x57F00 (0x187B: 6,268
@@ -124,10 +164,11 @@ else:
         for k in range(4): rom[k::4] = lanes[k]
     main_block = 0x31A68
 blocks = [int(b, 16) for b in a.block] or [main_block]
+if a.game in ('de', 'wr', 'wrgp', 'wr91'): blocks = []                # its one program is the image at 0
 
 images = {'bios': bios_img}                  # tag -> {program address: word}
 for ca in blocks:
-    cnt = ((rom[ca] << 8) | rom[ca + 1]) + (0 if a.game == 'cs' else 1)
+    cnt = ((rom[ca] << 8) | rom[ca + 1]) + (0 if a.game in ('cs', 'sb', 'sv', 'ac') else 1)
     if not 0 < cnt <= 0xC000: sys.exit(f'bad master program size {cnt} at {ca:X}')
     images[f'{ca:X}'] = {prog_base + i: w for i, w in enumerate(words_be(rom[ca + 2: ca + 2 + 2 * cnt]))}
 cnt = len(images[f'{main_block:X}']) if f'{main_block:X}' in images else 0
@@ -242,7 +283,7 @@ dispatch = []
 for tag, img in images.items():
     seeds = set(cov[tag])
     if tag == 'bios': seeds |= {0x0000, 0x0002, 0x0004, 0x0006, 0x0018, 0x001A, 0x001C, 0x001E}
-    elif a.game == 'cs':
+    elif a.game in ('cs', 'sb', 'sv', 'ac'):
         # the C67 BIOS enters an uploaded program at its first word, and forwards the chip's vectors (INT0/1/2 at 2/4/6, TINT/RINT/
         # XINT/TRAP at 0x18..0x1E) to `B` entries at program+2..+0xE: a per-image walk cannot follow the BIOS's jumps there
         seeds |= {prog_base + 2 * k for k in range(8)}

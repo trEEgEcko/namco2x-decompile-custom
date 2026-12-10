@@ -5,6 +5,9 @@
 # texture bake, GL rasteriser, render target) and NAMCO22_ENGINE_SND_SRC (C352,
 # the sound MCU's on-chip peripherals). A fix here is a fix for every game.
 get_filename_component(NAMCO22_ENGINE_DIR ${CMAKE_CURRENT_LIST_DIR} ABSOLUTE)
+# the menu's font (engine/eng_console.h: Poppins, SIL OFL): files beside the program, not inside it -- copied into the build folder
+# here (a release carries the same fonts/ folder next to the programs; without it the menu falls back to the classic font)
+file(COPY ${NAMCO22_ENGINE_DIR}/../third_party/fonts DESTINATION ${CMAKE_BINARY_DIR})
 set(NAMCO22_ENGINE_GL_SRC
     ${NAMCO22_ENGINE_DIR}/eng.c
     ${NAMCO22_ENGINE_DIR}/geo_hw.c

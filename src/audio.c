@@ -95,6 +95,7 @@ void audio_set_source(audio_source_fn fn, void *user)
 }
 
 int audio_sample_rate(void) { return g_rate; }
+void audio_pause(bool on) { static bool cur; if (g_dev && on != cur) { SDL_PauseAudioDevice(g_dev, on ? 1 : 0); cur = on; } }   /* the menu open: silent */
 
 void audio_stats(unsigned *callbacks, unsigned *underruns)
 {
