@@ -152,9 +152,10 @@ static const char *fs_poly =
     "  }\n"
     "  vec3 cf = pen_col(pen, pbase, pshift, pmask);\n"
     "  int prow = int(v_par.z) + int(pty) - u_photo;\n"            /* the photo page: any way a polygon reaches its rows */
-    "  if (u_photo != 0 && prow >= 0 && prow < 256 && ptx < 1024u) { cf = texelFetch(t_photo, ivec2(int(ptx), prow), 0).rgb * 255.0; pen = 1u; }\n"
+    "  bool ph = u_photo != 0 && prow >= 0 && prow < 256 && ptx < 1024u;\n"
+    "  if (ph) { cf = texelFetch(t_photo, ivec2(int(ptx), prow), 0).rgb * 255.0; pen = 1u; }\n"
     "  if ((fl & 12288) != 0) { uint c = uint(v_par.x); cf = vec3(float((c >> 16u) & 255u), float((c >> 8u) & 255u), float(c & 255u)); }\n"   /* s23_poly.solid: its colour */
-    "  else if (u_filt != 0 && (fl & 1024) == 0) {\n"                   /* THE OPTIONAL 3D TEXTURE FILTER (Display > 3D texture filter), the same five as the System 22 games:
+    "  else if (u_filt != 0 && (fl & 1024) == 0 && !ph) {\n"   /* (the photo page is kept: the filter read the ROM page under it -- black photos on 3D models, Gunmen Wars) */                   /* THE OPTIONAL 3D TEXTURE FILTER (Display > 3D texture filter), the same five as the System 22 games:
                                                                            1 BILINEAR, 3 SHARP BILINEAR (the blend between two texels only across about one screen pixel at their border, so the texels
                                                                            stay solid however big they are on screen; plain bilinear where a texel is smaller than a pixel), 2 TRILINEAR and 4 SHARP
                                                                            TRILINEAR. The board's texture is paletted and tile-mapped, with no mip chain to sample, so the trilinear modes average the
