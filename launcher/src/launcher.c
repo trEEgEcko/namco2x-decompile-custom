@@ -12,8 +12,9 @@
  * the launcher in launcher/build/ or at the top). PLAYING: the zips it needs are taken from the ROM folder into the game's own roms/
  * (a hard link where the drive allows, else a copy; never moved), then the game starts in its folder and the launcher hides until it
  * closes. Driver's Eyes asks how: one screen, three monitors, or one monitor split in three (driveyes/README.md).
- * UPDATES: at start (Settings can turn it off) the newest commit of the public repository (update_repo in launcher.cfg) is compared with
- * the one this launcher was built from; a newer one shows a line at the top with a button to its page.
+ * UPDATES: at start (Settings can turn it off) the newest RELEASE of the public repository (update_repo in launcher.cfg: the ready-built
+ * packages, not the commits) is compared with this launcher's version (LAUNCHER_VERSION, CMakeLists.txt: the release it belongs to, its
+ * tag's number -- v0.98 ...); a newer one shows a line at the top with a button to the release's download page.
  * Settings: launcher.cfg beside the program.
  */
 #include <stdio.h>
@@ -94,7 +95,7 @@ static void cfg_save(void)
 {
     FILE *f = pf_fopen(cfg_path, "w"); if (!f) return;
     fprintf(f, "# The game launcher's settings (written by the launcher)\n# rom_dir: the folder with your MAME zips. games_dir: another folder with the games (the source folder, or a package).\n"
-               "# update_repo: the GitHub repository whose news it looks for. program.<game> = a game's program chosen by hand.\n");
+               "# update_repo: the GitHub repository whose releases it looks for. program.<game> = a game's program chosen by hand.\n");
     fprintf(f, "rom_dir = %s\ngames_dir = %s\nupdate_check = %d\nupdate_repo = %s\nlast = %s\nfullscreen = %d\n", C.rom_dir, C.games_dir, C.update_check, C.repo, C.last, C.fullscreen);
     for (int i = 0; i < NGAMES; i++) if (prog[i][0]) fprintf(f, "program.%s = %s\n", games[i].id, prog[i]);
     fclose(f);
@@ -367,18 +368,18 @@ static void load_logos(void)
 }
 
 /* ================= THE UPDATE CHECK (a thread) ================= */
-enum { UP_OFF, UP_CHECKING, UP_CURRENT, UP_NEWER, UP_FAILED };
+enum { UP_OFF, UP_CHECKING, UP_CURRENT, UP_NEWER, UP_FAILED, UP_NONE };
 static SDL_atomic_t up_state;
-static char up_date[40], up_msg[160];
-static long long iso_epoch(const char *s)               /* "2026-12-09T03:12:44Z" / "+01:00": seconds (0 = unreadable) */
+static char up_date[40], up_msg[160], up_tag[64], up_url[300];   /* the newest release: date, title, tag, its page */
+static int ver_cmp(const char *a, const char *b)       /* "v0.98" against "v0.99", "0.11.1f4" ...: the numbers in turn (<0, 0, >0) */
 {
-    int Y, M, D, h, m, sec; if (sscanf(s, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &sec) != 6) return 0;
-    const int y = Y - (M <= 2), era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
-    const int doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    long long t = ((long long)era * 146097 + doe - 719468) * 86400 + h * 3600 + m * 60 + sec;
-    const char *z = s + 19; while (*z == '.' || (*z >= '0' && *z <= '9')) z++;
-    if (*z == '+' || *z == '-') { int oh = 0, om = 0; sscanf(z + 1, "%d:%d", &oh, &om); t -= (*z == '+' ? 1 : -1) * (oh * 3600LL + om * 60LL); }
-    return t;
+    for (;;) {
+        while (*a && (*a < '0' || *a > '9')) a++;
+        while (*b && (*b < '0' || *b > '9')) b++;
+        if (!*a || !*b) return (*a != 0) - (*b != 0);
+        const long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (x != y) return x < y ? -1 : 1;
+    }
 }
 static const char *json_str(const char *j, const char *key, char *out, size_t n)   /* the first "key": "value" after j */
 {
@@ -396,16 +397,24 @@ static int update_thread(void *arg)
 {
     (void)arg;
     static char buf[1 << 16];
-    char path[256]; snprintf(path, sizeof path, "/repos/%s/commits?per_page=1", C.repo);
-    if (pf_https_get("api.github.com", path, buf, sizeof buf) <= 0) { SDL_AtomicSet(&up_state, UP_FAILED); return 0; }
-    const char *c = strstr(buf, "\"committer\"");
-    char date[40] = "", msg[160] = "";
-    if (!c || !json_str(c, "date", date, sizeof date)) { SDL_AtomicSet(&up_state, UP_FAILED); return 0; }
-    json_str(buf, "message", msg, sizeof msg);
-    snprintf(up_date, sizeof up_date, "%.10s", date); snprintf(up_msg, sizeof up_msg, "%s", msg);
-    const long long theirs = iso_epoch(date), ours = iso_epoch(getenv("LAUNCHER_TEST_DATE") ? getenv("LAUNCHER_TEST_DATE") : LAUNCHER_BUILD_DATE);   /* (tests: pretend an older build) */
-    SDL_AtomicSet(&up_state, ours && theirs > ours + 60 ? UP_NEWER : UP_CURRENT);
-    fprintf(stderr, "[LAUNCHER] %s: newest commit %s (%s); this build %s\n", C.repo, date, msg, LAUNCHER_BUILD_DATE[0] ? LAUNCHER_BUILD_DATE : "(date unknown)");
+    /* the newest published release (GitHub leaves drafts and pre-releases out of "latest"): its tag against our version */
+    char path[256]; snprintf(path, sizeof path, "/repos/%s/releases/latest", C.repo);
+    const int n = pf_https_get("api.github.com", path, buf, sizeof buf);
+    char tag[64] = "", date[40] = "", name[160] = "", url[300] = "";
+    if (n > 0) { json_str(buf, "tag_name", tag, sizeof tag); json_str(buf, "published_at", date, sizeof date);
+                 json_str(buf, "name", name, sizeof name); json_str(buf, "html_url", url, sizeof url); }
+    if (!tag[0]) {                                     /* no release yet (GitHub's "Not Found"), or no answer */
+        SDL_AtomicSet(&up_state, n > 0 && strstr(buf, "Not Found") ? UP_NONE : UP_FAILED);
+        fprintf(stderr, "[LAUNCHER] %s: %s\n", C.repo, n > 0 ? "no release found" : "GitHub not reached");
+        return 0;
+    }
+    snprintf(up_tag, sizeof up_tag, "%s", tag); snprintf(up_date, sizeof up_date, "%.10s", date);
+    snprintf(up_msg, sizeof up_msg, "%s", name[0] ? name : tag);
+    if (strncmp(url, "https://github.com/", 19)) snprintf(url, sizeof url, "https://github.com/%s/releases", C.repo);   /* (only GitHub's own page is opened) */
+    snprintf(up_url, sizeof up_url, "%s", url);
+    const char *ours = getenv("LAUNCHER_TEST_VERSION") ? getenv("LAUNCHER_TEST_VERSION") : LAUNCHER_VERSION;   /* (tests: pretend an older launcher) */
+    SDL_AtomicSet(&up_state, ours[0] && ver_cmp(tag, ours) > 0 ? UP_NEWER : UP_CURRENT);
+    fprintf(stderr, "[LAUNCHER] %s: newest release %s (%s, %.10s); this launcher %s\n", C.repo, tag, up_msg, date, ours[0] ? ours : "(version unknown)");
     return 0;
 }
 static void update_check(void)
@@ -626,12 +635,12 @@ static void draw_screen(int ww, int wh)
         const int st = SDL_AtomicGet(&up_state);
         float rx = (float)ww - M;
         if (st == UP_NEWER) {
-            char t[200]; snprintf(t, sizeof t, "Update available (%s)", up_date);
+            char t[200]; snprintf(t, sizeof t, "Update available: %s", up_tag);
             const float w = ecm_tw(ecm_f_small, t, (int)strlen(t)) + 30 * U, bx = rx - w;
             const struct nk_rect b = nk_rect(bx, M + 6 * U, w, 34 * U);
             ecm_box(b.x, b.y, b.w, b.h, 8 * U, ecm_hover(b) && mouse_ok ? ECM_ACCENT_H : ECM_ACCENT);
             ecm_text(ecm_f_small, b.x, b.y, b.w, b.h, t, ECM_DARK, 1);
-            if (mouse_ok && ecm_clicked(b)) { char u[256]; snprintf(u, sizeof u, "https://github.com/%s", C.repo); pf_open_url(u); }
+            if (mouse_ok && ecm_clicked(b)) pf_open_url(up_url);
             rx = bx - 16 * U;
         }
         (void)r; (void)rx;                                                    /* (the ROM folder: in the footer, the title has the room) */
@@ -672,9 +681,10 @@ static void draw_screen(int ww, int wh)
         snprintf(vals[3], sizeof vals[3], "%s", C.update_check ? "On" : "Off");
         {   const int st = SDL_AtomicGet(&up_state);
             if (st == UP_CHECKING) snprintf(vals[4], sizeof vals[4], "Looking...");
-            else if (st == UP_NEWER) snprintf(vals[4], sizeof vals[4], "Newer: %s  %s", up_date, up_msg);
-            else if (st == UP_CURRENT) snprintf(vals[4], sizeof vals[4], "Up to date (%s)", up_date);
+            else if (st == UP_NEWER) snprintf(vals[4], sizeof vals[4], "New release: %s (%s)  %s", up_tag, up_date, up_msg);
+            else if (st == UP_CURRENT) snprintf(vals[4], sizeof vals[4], "Up to date (newest release: %s, %s)", up_tag, up_date);
             else if (st == UP_FAILED) snprintf(vals[4], sizeof vals[4], "Could not reach GitHub");
+            else if (st == UP_NONE) snprintf(vals[4], sizeof vals[4], "No release published yet");
         }
         snprintf(vals[5], sizeof vals[5], "github.com/%s", C.repo);
         const float rowH = 46 * U;
@@ -837,7 +847,7 @@ static void draw_screen(int ww, int wh)
     gl[ng] = ecm_padmode ? "LB / RB" : "Tab"; ll[ng++] = "Category";
     gl[ng] = ecm_padmode ? "Y" : "F2"; ll[ng++] = "ROM folder";
     if (!ecm_padmode && cat != CAT_SETTINGS && nlist && !S[list[sel]].exe[0]) { gl[ng] = "F3"; ll[ng++] = "Locate program"; }
-    if (SDL_AtomicGet(&up_state) == UP_NEWER) { gl[ng] = ecm_padmode ? "X" : "F5"; ll[ng++] = "Update page"; }
+    if (SDL_AtomicGet(&up_state) == UP_NEWER) { gl[ng] = ecm_padmode ? "X" : "F5"; ll[ng++] = "Download page"; }
     gl[ng] = ecm_padmode ? "B" : "Esc"; ll[ng++] = focus ? "Back" : "Quit";
     float W = 0; for (int k = 0; k < ng; k++) W += ecm_hint_w(gl[k], ll[k]);
     float x = (float)ww - M - W + 30 * U; if (x < M) x = M;
@@ -1053,11 +1063,11 @@ int main(int argc, char **argv)
                 if (s == SDLK_F11) { set_fullscreen(!C.fullscreen); continue; }
                 if (s == SDLK_F2 && dlg == DLG_NONE) { choose_folder(); continue; }
                 if (s == SDLK_F3 && dlg == DLG_NONE) { locate_program(); continue; }
-                if (s == SDLK_F5 && SDL_AtomicGet(&up_state) == UP_NEWER) { char u[256]; snprintf(u, sizeof u, "https://github.com/%s", C.repo); pf_open_url(u); continue; }
+                if (s == SDLK_F5 && SDL_AtomicGet(&up_state) == UP_NEWER) { pf_open_url(up_url); continue; }
             }
             if (e.type == SDL_CONTROLLERBUTTONDOWN && dlg == DLG_NONE) {
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_Y) { ecm_padmode = 1; choose_folder(); continue; }
-                if (e.cbutton.button == SDL_CONTROLLER_BUTTON_X && SDL_AtomicGet(&up_state) == UP_NEWER) { char u[256]; snprintf(u, sizeof u, "https://github.com/%s", C.repo); pf_open_url(u); continue; }
+                if (e.cbutton.button == SDL_CONTROLLER_BUTTON_X && SDL_AtomicGet(&up_state) == UP_NEWER) { pf_open_url(up_url); continue; }
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_START) { ecm_padmode = 1; if (cat != CAT_SETTINGS && focus) play_selected(); continue; }
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) { ask_quit(); continue; }
             }

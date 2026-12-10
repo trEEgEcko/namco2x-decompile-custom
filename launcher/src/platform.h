@@ -308,7 +308,7 @@ static int pf_https_get(const char *host, const char *path, char *out, int max)
     if (r) WinHttpCloseHandle(r); if (c) WinHttpCloseHandle(c); WinHttpCloseHandle(s);
     free(wh); free(wp); return got;
 #else
-    char cmd[600]; snprintf(cmd, sizeof cmd, "curl -fsSL -m 10 -A namco2x-launcher -H 'Accept: application/vnd.github+json' 'https://%s%s' 2>/dev/null", host, path);
+    char cmd[600]; snprintf(cmd, sizeof cmd, "curl -sSL -m 10 -A namco2x-launcher -H 'Accept: application/vnd.github+json' 'https://%s%s' 2>/dev/null", host, path);
     FILE *p = popen(cmd, "r"); if (!p) return -1;
     int got = (int)fread(out, 1, (size_t)(max - 1), p); const int rc = pclose(p);
     if (rc != 0 || got <= 0) return -1;

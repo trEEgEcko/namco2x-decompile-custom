@@ -8,9 +8,11 @@ One window for every game in this repository: pick a game, pick the folder that 
 - **ROM folder**: F2, the Y button or *Settings*. When you play, the launcher puts the game's zips into the `roms/`
   beside its program (a hard link when it can, a copy otherwise), so the games themselves need no change.
   A game whose `extracted/` is already unpacked plays without the zips.
-- **Updates**: at start (it can be turned off in *Settings*) it asks GitHub for the newest commit of the public
-  repository (`update_repo` in `launcher.cfg`, default `PantaRei1983/namco2x-decompile-custom`) and shows a banner
-  when it is newer than this build. F5 / X opens the project page.
+- **Updates**: at start (it can be turned off in *Settings*) it asks GitHub for the newest **release** of the public
+  repository (`update_repo` in `launcher.cfg`, default `PantaRei1983/namco2x-decompile-custom`) -- the ready-built
+  packages, not the commits -- and shows a banner when its tag (`v0.99` ...) is newer than this launcher's version
+  (`LAUNCHER_VERSION` in `CMakeLists.txt`: set it to the release's number before building the release). Drafts and
+  pre-releases are not counted. F5 / X opens the release's download page.
 - **Driver's Eyes**: asks how to play it -- one screen, three monitors, or the three screens side by side on one monitor.
 - Keys: arrows, Enter play, Tab category, F2 ROM folder, F3 locate the program, F5 news, F11 full screen, Esc back / quit.
   Pad: A play, B back, LB/RB category, Y ROM folder, X news, Start play, Back quit.
