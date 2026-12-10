@@ -1,10 +1,17 @@
+<p align="center">  
+  <img width="80%" alt="Namco 2x Decomp Game Launcher" src="docs/images/namco2x_launcher_logo.jpg" />
+</p>
 
-# [Namco 2x version 0.11.1f4](https://github.com/PantaRei1983/namco2x-decompile-custom/releases/tag/v0.11.1f4) now with full PC Windows, Linux and Steam Deck executable pack!!! Arcade Custom Decompiled Version with various game fixes made by [LuKa-86](https://github.com/LuKa-86) and me, plus 500 GP, Ridge Racer, Panic Park and Downhill Bikers full decompiled and advanced texture filtering (bilinear/sharp bilinear/trilinear or sharp trilinear+anisotropic 2x-4x-8x-16x) made by myself with AI Claude Opus 5.5 Support.
+# Namco 2x Decomp Game Luncher v0.98.0 for PC Windows, Linux and Steam Deck executable pack!!! Arcade Custom Decompiled Version with various game fixes made by [LuKa-86](https://github.com/LuKa-86) and me, plus 500 GP, Ridge Racer, Panic Park and Downhill Bikers full decompiled and advanced texture filtering (bilinear/sharp bilinear/trilinear or sharp trilinear+anisotropic 2x-4x-8x-16x) made by myself with AI Claude Opus 5.5 Support.
 
 **A fork of [namco22-decompile](https://github.com/spacestate1/namco22-decompile) by
 [spacestate1](https://github.com/spacestate1).**
 
-namco22-decompile rebuilds Namco's 1990s 3d arcade games (System 21, 22, Gorgon and 23) so they run natively on a PC. All of that
+<p align="center">  
+  <img width="80%" alt="Namco 2x Decomp Game Launcher Win version" src="docs/images/namco2x_launcher_win.jpg" />
+</p>
+
+This namco2x-decompile project rebuilds Namco's 1990s 3d arcade games (System 21, 22, Gorgon and 23) so they run natively on a PC. All of that
 work is spacestate1's. The [LuKa-86](https://github.com/LuKa-86/polygonizer-arcade-lan)'s fork puts those games into real cabinets: a PC in place of the original boards, the
 cabinets linked over a wired network the way the boards were linked by their cable, starting by themselves when the
 cabinet is switched on, added full decompiled version of two Namco Gorgon (early System 23 family) games (Rapid River and Final Furlong), one new System 23 game (Gunmen Wars), all other Super System 22 games (Air Combat 22, Alpine Racer, Alpine Racer 2, Alpine Surfer, Aqua Jet, Cyber Cycles) and one new System 22 game (Ace Driver: Victory Lap). My fork added a full decompiled version of 500 GP (based on latest "500gp" main romset of MAME v0.289), full decompiled version of Ridge Racer (based on latest "ridgerac" main romset of MAME v0.289), a full decompiled version of Panic Park (based on latest "panicprk" main romset of MAME v0.289), a full decompiled version of Downhill Bikers (based on latest "downhillu" + "downhill" main romset of MAME v0.289), various game fixes (especially on Prop Cycle, that now have full attract mode and correct replay working) and introduce new filter options on texture game (bilinear/sharp bilinear/trilinear or sharp trilinear+anisotropic 2x-4x-8x-16x). In this fork all Namco System 22/Super System 22 games and Namco Gorgon/System 22.5 are decompiled! Huge respect and thanks to spacestate1 and LuKa-86; please star and support
@@ -301,15 +308,16 @@ licence.
 
 This project is not affiliated with or endorsed by Bandai Namco. Tokyo Wars, Ridge Racer, Rave Racer, Ace Driver, 
 Ace Driver: Victory Lap, Time Crisis, Cyber Cycles, Cyber Commando, Cyber Sled, Armadillo Racing, Alpine Racer, 
-Alpine Surfer, Aqua Jet, Air Combat, Starblade, Solvalou, Driver's Eyes, Winning Run, Rapid River, Final Furlong, Angler King, Gunmen Wars, Panic Park, Downhill Bikers, Crisis Zone, Prop Cycle and Dirt Dash are trademarks 
-of Bandai Namco Entertainment Inc. You need your own legally obtained copy of each game.
+Alpine Surfer, Aqua Jet, Air Combat, Starblade, Solvalou, Driver's Eyes, Winning Run, Rapid River, Final Furlong, 
+Angler King, Gunmen Wars, Panic Park, Downhill Bikers, Crisis Zone, Motocross Go!, 500 GP, Prop Cycle and Dirt Dash 
+are trademarks of Bandai Namco Entertainment Inc. You need your own legally obtained copy of each game.
 
 ## Credits
 
 - **[spacestate1](https://github.com/spacestate1)** for [namco22-decompile](https://github.com/spacestate1/namco22-decompile),
   the rebuilt games this fork is built on, and the long reverse-engineering work behind them. This fork would not exist
   without it. Their README is kept in [docs/ORIGINAL_README.md](docs/ORIGINAL_README.md).
-- **[LuKa-86](https://github.com/LuKa-86)** for [LAN VERSION](https://github.com/LuKa-86/namco22-arcade-lan) of namco22-decompile, and decompiled Ace Driver: Victory Lap, Gunmen Wars, Final Furlong, Rapid River and all other Super System 22 games, the System 21 games (Starblade, Solvalou, Air Combat, Driver's Eyes, Winning Run, Winning Run Suzuka Grand Prix, Winning Run '91) and Downhill Bikers' cabinet link.
+- **[LuKa-86](https://github.com/LuKa-86)** for [LAN VERSION](https://github.com/LuKa-86/namco22-arcade-lan) of namco22-decompile, and decompiled Ace Driver: Victory Lap, Gunmen Wars, Final Furlong, Rapid River and all other Super System 22 games, all other System 21 games (Starblade, Solvalou, Air Combat, Driver's Eyes, Winning Run, Winning Run Suzuka Grand Prix, Winning Run '91) and Downhill Bikers' cabinet link.
 - **Claude** (Anthropic's AI, through Claude Code) wrote the fork's changes, the new ports and the launcher.
 - [MAME](https://www.mamedev.org) served as the reference for how the boards behave, and [Ghidra](https://ghidra-sre.org)
   made the analysis of the games' programs possible.
