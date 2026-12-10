@@ -731,9 +731,15 @@ static void draw_quad_one(const geo_quad *q, const eng_draw_cfg *cfg)
     if (cfg->flat_white) {                 /* coverage probe: flat white, no texture */
         if (q->nrv < 3) return;
         int n = q->nrv > 32 ? 32 : q->nrv;
+        geo_sv cv[32];
+        for (int i = 0; i < n; i++) { cv[i].x = q->rv[i].sx16 / 16.0f; cv[i].y = q->rv[i].sy16 / 16.0f; }
+        if (cfg->crack_fill > 0.0f && !q->direct && n >= 3 && eng_clip_full(q->clip) && !(cfg->nofilter_quad && cfg->nofilter_quad(q))) {
+            const double kx = (double)draw_vp[2] / (g_scene_x1 - g_scene_x0);   /* the probe sees the crack fill the picture gets (below) */
+            if (kx > 1.05) crack_fill_sv(cv, n, (float)(cfg->crack_fill / kx));
+        }
         for (int i = 0; i < n; i++) {
             qa_rgba[i*4+0] = qa_rgba[i*4+1] = qa_rgba[i*4+2] = qa_rgba[i*4+3] = 1.0f;
-            qa_xy[i*2+0] = q->rv[i].sx16 / 16.0f; qa_xy[i*2+1] = q->rv[i].sy16 / 16.0f;
+            qa_xy[i*2+0] = cv[i].x; qa_xy[i*2+1] = cv[i].y;
         }
         bb_emit(n, &(struct bbstate){ .tex_on = 0, .alpha = 0, .blend = 0, .prio = 0, .sc_on = 0 });
         return;
