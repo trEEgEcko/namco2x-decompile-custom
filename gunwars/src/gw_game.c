@@ -378,7 +378,7 @@ static void gw_camera_overlay(s23_render_list *l)
     if (pic) { l->img_on = 1; l->img_x0 = 324 - 128; l->img_x1 = 324 + 128; l->img_y0 = 44; l->img_y1 = 300; memcpy(l->img, pic, sizeof l->img); }
 }
 /* photo.bmp beside the program (read once, at the first frame: the program is in its own folder by then), centre-cropped to a square */
-int gw_image_load(const char *path, uint32_t *dst);              /* src/gw_cam.c: Windows' image decoders */
+int gw_image_load(const char *path, uint32_t *dst);              /* src/gw_cam.c: Windows' image decoders, stb_image elsewhere */
 static char photo_name[32];                                       /* the file found */
 static void gw_photo_load(void)
 {

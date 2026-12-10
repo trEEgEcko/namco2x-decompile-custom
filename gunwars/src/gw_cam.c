@@ -1,6 +1,7 @@
 /* gw_cam.c -- the NamCam from a WEBCAM (the user's idea): Windows Media Foundation, the system's own capture (no downloads).
  * A thread opens the first video capture device, asks for RGB32 (Media Foundation converts the camera's own format), and keeps the
- * latest picture centre-cropped to a square and scaled to 128 x 128 (the photo page's player slot, src/gw_game.c). Other systems: none. */
+ * latest picture centre-cropped to a square and scaled to 128 x 128 (the photo page's player slot, src/gw_game.c). Other systems: no webcam,
+ * the photo file through stb_image (below). */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -175,5 +176,34 @@ void gw_cam_start(void) {}
 void gw_cam_stop(void) {}
 int gw_cam_frame(uint32_t *dst) { (void)dst; return 0; }
 int gw_cam_failed(void) { return 1; }
-int gw_image_load(const char *path, uint32_t *dst) { (void)path; (void)dst; return 0; }
+/* THE PHOTO FILE on Linux / the Steam Deck (no Windows decoders): stb_image (third_party/, public domain) reads JPG, PNG, BMP and GIF;
+ * AVIF / WebP / HEIC are not read here. Centre-cropped to a square, 128 x 128 into dst (0x00RRGGBB) as the Windows path. 1 = loaded */
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_ONLY_BMP
+#define STBI_ONLY_GIF
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#include "../../third_party/stb_image.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+int gw_image_load(const char *path, uint32_t *dst)
+{
+    int w = 0, h = 0, n = 0;
+    unsigned char *pix = stbi_load(path, &w, &h, &n, 3);
+    if (!pix) return 0;
+    if (w <= 0 || h <= 0 || (unsigned long long)w * (unsigned long long)h > 64000000ull) { stbi_image_free(pix); return 0; }
+    const int side = w < h ? w : h, ox = (w - side) / 2, oy = (h - side) / 2;
+    for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++) {
+        const unsigned char *p = pix + ((size_t)(oy + y * side / 128) * (size_t)w + (size_t)(ox + x * side / 128)) * 3;
+        dst[y * 128 + x] = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+    }
+    stbi_image_free(pix);
+    return 1;
+}
 #endif

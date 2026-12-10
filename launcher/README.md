@@ -1,4 +1,4 @@
-# Game launcher (v0.98)
+# Game launcher (v0.98.1)
 
 One window for every game in this repository: pick a game, pick the folder that holds your MAME zips, play.
 
