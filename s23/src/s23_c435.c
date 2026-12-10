@@ -88,6 +88,28 @@ static void sticky_windows(s23_render_list *l)
     win_mem cur[16]; int ncur = 0;
     if (!mem && !(mem = calloc(0x8000, sizeof *mem))) return;
     nlist++;
+    /* A STRETCH THAT SETS ITS WINDOW AFTER ITS FIRST MODELS: those came in the window the stretch before left open; they belong to the window
+     * their own stretch sets (as it is now). 500 GP's start lights: the frame (model 15861) is sent before the lights' window is set while that
+     * window comes in or goes away -- slides up off the screen (Paul Ricard), closes to a line (Suzuka, Jerez) -- and the lights after it, so
+     * it came in the tachometer needle's window: clipped away, or (kept there by the memory below) left standing where the window had been.
+     * On the arcade and in MAME the frame goes with the lights. */
+    static uint8_t moved[S23_RENDER_MAX / 8 + 1]; memset(moved, 0, sizeof moved);
+    for (int k = 0, prev = -1; k < l->count; ) {
+        const int seg = l->e[k].seg; int end = k; while (end < l->count && l->e[end].seg == seg) end++;
+        const s23_render_entry *pw = prev >= 0 ? &l->e[prev] : NULL;   /* the last model of the stretch before: its window */
+        int lead = k, w = -1;
+        if (pw && !win_is_full(pw))
+            for (int j = k; j < end; j++) { const s23_render_entry *n = &l->e[j]; if (n->type != S23_RE_MODEL) continue;
+                const int same = n->vp_size_x == pw->vp_size_x && n->vp_size_y == pw->vp_size_y && n->vp_offset_x == pw->vp_offset_x && n->vp_offset_y == pw->vp_offset_y;
+                if (same && w < 0) { lead = j + 1; continue; }
+                if (!same && !win_is_full(n)) { w = j; break; }
+                break; }
+        if (w >= 0) for (int j = k; j < lead; j++) { s23_render_entry *n = &l->e[j]; if (n->type != S23_RE_MODEL) continue; const s23_render_entry *q = &l->e[w];
+            n->vp_size_x = q->vp_size_x; n->vp_size_y = q->vp_size_y; n->vp_offset_x = q->vp_offset_x; n->vp_offset_y = q->vp_offset_y;
+            n->vp_ext_y = q->vp_ext_y; n->vp_fov = q->vp_fov; n->vp_prio = q->vp_prio; moved[j >> 3] |= (uint8_t)(1 << (j & 7)); }
+        for (int j = k; j < end; j++) if (l->e[j].type == S23_RE_MODEL) prev = j;
+        k = end;
+    }
     static uint8_t inwin[0x8000 / 8]; memset(inwin, 0, sizeof inwin);   /* models drawn through a window in this list */
     for (int k = 0; k < l->count; k++) { const s23_render_entry *e = &l->e[k];
         if (e->type == S23_RE_MODEL && e->model < 0x8000 && !win_is_full(e)) inwin[e->model >> 3] |= (uint8_t)(1 << (e->model & 7)); }
@@ -97,29 +119,17 @@ static void sticky_windows(s23_render_list *l)
         win_mem *m = &mem[e->model];
         const int recent = m->list && nlist - m->list <= 2 && m->run >= 8;   /* a model that keeps to its window */
         int use = 0;
-        if (recent && win_is_full(e) && !(inwin[e->model >> 3] & (1 << (e->model & 7)))) use = 1;   /* slipped out before its window was set */
+        if (moved[k >> 3] & (1 << (k & 7))) ;                /* (put in its own stretch's window above) */
+        else if (recent && win_is_full(e) && !(inwin[e->model >> 3] & (1 << (e->model & 7)))) use = 1;   /* slipped out before its window was set */
         else if (recent && m->list == nlist - 1 && !win_is_full(e) && !win_same(e, m)) {             /* slipped into another model's window */
             int other = 0, own = 0;
             for (int j = 0; j < nlast; j++) { if (win_same(e, &last[j])) other = 1; if (last[j].sx == m->sx && last[j].sy == m->sy && last[j].ox == m->ox && last[j].oy == m->oy) own = 1; }
             use = other && own;
         }
-        if (use) {
-            /* the window its own stretch sets after it: that window as it is NOW. 500 GP's start lights: while their window goes away -- slides
-             * up off the screen (Paul Ricard) or closes to a line (Suzuka, Jerez) -- the frame (model 15861) comes before the window is set and
-             * the lights (15860) after it; on the arcade (and MAME) the frame goes with the window, the remembered one left it standing */
-            const s23_render_entry *w = NULL;
-            for (int j = k + 1; j < l->count && l->e[j].seg == e->seg && !w; j++) { const s23_render_entry *n = &l->e[j];
-                if (n->type == S23_RE_MODEL && !win_is_full(n) && !(n->vp_size_x == e->vp_size_x && n->vp_size_y == e->vp_size_y
-                    && n->vp_offset_x == e->vp_offset_x && n->vp_offset_y == e->vp_offset_y)) w = n; }
-            if (w) { e->vp_size_x = w->vp_size_x; e->vp_size_y = w->vp_size_y; e->vp_offset_x = w->vp_offset_x; e->vp_offset_y = w->vp_offset_y;
-                     e->vp_ext_y = w->vp_ext_y; e->vp_fov = w->vp_fov; e->vp_prio = w->vp_prio; }
-            else { e->vp_size_x = m->sx; e->vp_size_y = m->sy; e->vp_offset_x = m->ox; e->vp_offset_y = m->oy; e->vp_ext_y = m->ey; e->vp_fov = m->fov; e->vp_prio = m->prio; }
-        }
+        if (use) { e->vp_size_x = m->sx; e->vp_size_y = m->sy; e->vp_offset_x = m->ox; e->vp_offset_y = m->oy; e->vp_ext_y = m->ey; e->vp_fov = m->fov; e->vp_prio = m->prio; }
         if (!win_is_full(e)) {
             if (m->list == nlist) continue;               /* (a second instance in this list) */
-            /* the run goes on while it is drawn through a window list after list: one that moves or closes (the start lights going away) is
-             * still its window */
-            const uint32_t run = m->list == nlist - 1 ? m->run + 1 : 1;
+            const uint32_t run = m->list == nlist - 1 && win_same(e, m) ? m->run + 1 : 1;
             *m = (win_mem){ e->vp_size_x, e->vp_size_y, e->vp_offset_x, e->vp_offset_y, e->vp_ext_y, e->vp_fov, e->vp_prio, nlist, run };
             int j = 0; while (j < ncur && !win_same(e, &cur[j])) j++;
             if (j == ncur && ncur < 16) cur[ncur++] = *m;
