@@ -14,7 +14,7 @@
  * closes. Driver's Eyes asks how: one screen, three monitors, or one monitor split in three (driveyes/README.md).
  * UPDATES: at start (Settings can turn it off) the newest RELEASE of the public repository (update_repo in launcher.cfg: the ready-built
  * packages, not the commits) is compared with this launcher's version (LAUNCHER_VERSION, CMakeLists.txt: the release it belongs to, its
- * tag's number -- v0.98 ...); a newer one shows a line at the top with a button to the release's download page.
+ * tag's number -- v0.98.0 ...); a newer one shows a line at the top with a button to the release's download page.
  * Settings: launcher.cfg beside the program.
  */
 #include <stdio.h>
@@ -371,13 +371,13 @@ static void load_logos(void)
 enum { UP_OFF, UP_CHECKING, UP_CURRENT, UP_NEWER, UP_FAILED, UP_NONE };
 static SDL_atomic_t up_state;
 static char up_date[40], up_msg[160], up_tag[64], up_url[300];   /* the newest release: date, title, tag, its page */
-static int ver_cmp(const char *a, const char *b)       /* "v0.98" against "v0.99", "0.11.1f4" ...: the numbers in turn (<0, 0, >0) */
-{
+static int ver_cmp(const char *a, const char *b)       /* "v0.98" against "v0.99", "0.11.1f4" ...: the numbers in turn (<0, 0, >0); */
+{                                                      /* missing numbers count as 0: v0.98 = v0.98.0 */
     for (;;) {
         while (*a && (*a < '0' || *a > '9')) a++;
         while (*b && (*b < '0' || *b > '9')) b++;
-        if (!*a || !*b) return (*a != 0) - (*b != 0);
-        const long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (!*a && !*b) return 0;
+        const long x = *a ? strtol(a, (char **)&a, 10) : 0, y = *b ? strtol(b, (char **)&b, 10) : 0;
         if (x != y) return x < y ? -1 : 1;
     }
 }

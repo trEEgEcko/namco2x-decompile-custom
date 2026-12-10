@@ -19,7 +19,7 @@ pkg_check_modules(SDL2 REQUIRED sdl2)
 execute_process(COMMAND git -C ${TOP} log -1 --format=%cI OUTPUT_VARIABLE L_DATE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 execute_process(COMMAND git -C ${TOP} log -1 --format=%h OUTPUT_VARIABLE L_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 # Windows: the icon, the version information and the manifest (res/); the version is the build's date: year, month, day
-set(LAUNCHER_VERSION "v0.98")                      # the launcher's release name: Settings, the log, the Windows file version
+set(LAUNCHER_VERSION "v0.98.0")                      # the launcher's release name: Settings, the log, the Windows file version
 set(LAUNCHER_SRC src/launcher.c)
 if(WIN32)
   string(REGEX MATCH "^([0-9]+)-([0-9]+)-([0-9]+)" _d "${L_DATE}")
