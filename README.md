@@ -11,6 +11,14 @@
   <img width="80%" alt="Namco 2x Decomp Game Launcher Win version" src="docs/images/namco2x_launcher_win.jpg" />
 </p>
 
+# Work In Progress: Race On! (pretty playable with full NamCam support but with some gfx bugs at moment)
+It will be released with next v0.99.0 (WIP pictures below):
+
+<p align="center">  
+  <img width="80%" alt="Race On! WIP 1" src="docs/images/raceon_wip_1.png" />
+  <img width="80%" alt="Race On! WIP 2" src="docs/images/raceon_wip_2.png" />
+</p>
+
 This namco2x-decompile project rebuilds Namco's 1990s 3d arcade games (System 21, 22, Gorgon and 23) so they run natively on a PC. All of that
 work is spacestate1's. The [LuKa-86](https://github.com/LuKa-86/polygonizer-arcade-lan)'s fork puts those games into real cabinets: a PC in place of the original boards, the
 cabinets linked over a wired network the way the boards were linked by their cable, starting by themselves when the
@@ -46,6 +54,10 @@ grown into a way to **keep other Namco machines of that era running** with a mod
 - **Super 22 / System 22:** translucent sprites over text; priority of some polygons over the text layer; guard-band
   polygons drawn.
 - **Menus:** quick clicks and touchpad taps are no longer lost; a controller's D-pad moves one row, not two.
+- **Driver's Eyes:** full support of this game. Three screens mode are available.
+  <p align="center">  
+  <img width="80%" alt="Driver's Eyes 3-screens gameplay" src="docs/images/driveyes_3screens.png" />
+  </p>
 
 ### New games, Texture filters and fixes from my namco22-decompile fork
 
