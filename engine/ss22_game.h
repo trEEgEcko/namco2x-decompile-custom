@@ -66,6 +66,8 @@ typedef struct {
     const int  (*edge_fill)[2];              /* optional, WIDESCREEN: sprite art (inclusive ranges) the game lays edge to edge across the 640-px screen, anchored to its
                                               * sides (Aqua Jet's wake spray): a piece at a side is continued, mirrored, out to the picture's edge (engine/ss22_gl.c) */
     int          n_edge_fill;
+    bool         vics_aircombat;             /* Air Combat 22 (MAME's per-game rule): no sprites from the CPU's own sprite-RAM list, and the VICS
+                                              * SECOND set's enable and count come from a header at the FIRST set's list base */
 } ss22_video_cfg;
 
 typedef struct { const char *name; uint16_t bit; } ss22_press_name;      /* --press NAME@F[+LEN] */

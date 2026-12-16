@@ -67,6 +67,8 @@ void eng_disp_set_crosshair(int on);       /* saved as crosshair */
 void eng_disp_set_texfilter(int mode);     /* 0 off, 1 bilinear, 2 sharp bilinear, 3 trilinear, 4 sharp trilinear; saved as texture_filter (off | bilinear | sharp | trilinear | sharp-trilinear) */
 void eng_disp_set_texaniso(int level);     /* 0 off, else 2/4/8/16 (with the trilinear modes); saved as texture_aniso */
 void eng_disp_set_fx(int on);              /* saved as effects_filter (off | on) */
+void eng_disp_set_brightness(int v);        /* -50..+50, saved as brightness */
+void eng_disp_set_contrast(int v);          /* -50..+50, saved as contrast */
 void eng_disp_set_fps(int fps);           /* saved as frame_rate (0 = Auto, the default) */
 void eng_disp_set_wide(int on);
 void eng_disp_set_winmode(int m);

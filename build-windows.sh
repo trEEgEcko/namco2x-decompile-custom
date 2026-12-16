@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the WINDOWS versions of Prop Cycle, Rave Racer, Tokyo Wars, Dirt Dash, Armadillo Racing, Time Crisis, Ace Driver and Cyber Sled, from Linux.
+# Build the WINDOWS versions of Prop Cycle, Rave Racer, Tokyo Wars, Dirt Dash, Armadillo Racing, Time Crisis, Ace Driver, Cyber Sled and Starblade, from Linux.
 #
 #   ./build-windows.sh
 #
@@ -100,6 +100,10 @@ cmake --build build-win/dd --target dd -j"${JOBS:-$(nproc)}"
 cmake -S adillor -B build-win/am -DCMAKE_TOOLCHAIN_FILE="$TOP/build-win/toolchain.cmake" \
       -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build-win/am --target am -j"${JOBS:-$(nproc)}"
+# Air Combat 22 (airco22/): the same again (gen/ac_lifted_NN.c comes with the tree; the master DSP and sound programs are translated from airco22/extracted/)
+cmake -S airco22 -B build-win/ac -DCMAKE_TOOLCHAIN_FILE="$TOP/build-win/toolchain.cmake" \
+      -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build build-win/ac --target ac -j"${JOBS:-$(nproc)}"
 # Time Crisis (timecris/): the same again (gen/tc_lifted_NN.c comes with the tree; the master DSP and sound programs are translated from timecris/extracted/)
 cmake -S timecris -B build-win/tc -DCMAKE_TOOLCHAIN_FILE="$TOP/build-win/toolchain.cmake" \
       -DCMAKE_BUILD_TYPE=Release >/dev/null
@@ -161,6 +165,7 @@ cp build-win/rr/rr.exe "$REL/RaveRacer.exe"
 cp build-win/tw/tw.exe "$REL/TokyoWars.exe"
 cp build-win/dd/dd.exe "$REL/DirtDash.exe"
 cp build-win/am/am.exe "$REL/ArmadilloRacing.exe"
+cp build-win/ac/ac.exe "$REL/AirCombat22.exe"
 cp build-win/tc/tc.exe "$REL/TimeCrisis.exe"
 cp build-win/ad/ad.exe "$REL/AceDriver.exe"
 cp build-win/cc/cc.exe "$REL/CyberCommando.exe"

@@ -103,6 +103,7 @@ void sprite_pad_premul(const uint8_t *rgba, int w, int h, uint8_t *dst)
         }
     }
 }
+int      g_sprite_vics_aircombat;
 static uint32_t *live_spr, *live_vicsd;
 
 void sprite_free(sprite_state *st)
@@ -409,7 +410,7 @@ static void build_list_impl(const sprite_state *st)
       if (lg) fprintf(stderr, "[SPR] f%u main on %d base %d num %d\n", rr_frame, sprites_on, base, num);
       if (lg && st->have_vics) { fprintf(stderr, "[VREG] f%u", rr_frame); for (int i = 0; i < 0x80 / 4; i++) fprintf(stderr, " %08X", st->vicsc[i]); fprintf(stderr, "\n"); } }
     const int dma = g_ss22_vics_dma > 0;                              /* the VICS copied its blocks into this list (ss22_board.c): nothing else to draw */
-    if (sprites_on && num > 0 && num < 0x400 && !(off & 1) && (dma || !g_sprite_vics_linked)) {   /* (vics_linked: Air Combat 22 never sets this list; its one entry is junk) */
+    if (sprites_on && num > 0 && num < 0x400 && !(off & 1) && !g_sprite_vics_aircombat && (dma || !g_sprite_vics_linked)) {   /* (vics_linked: Air Combat 22 never sets this list; its one entry is junk) */
         for (int i = 0; i < num && n < 4096; i++, n++) {
             for (int k = 0; k < 4; k++) g_list[n].src[k] = W(0x4000/4 + (base+i)*4 + k);
             for (int k = 0; k < 2; k++) g_list[n].att[k] = W(0x20000/4 + (base+i)*2 + k);
@@ -426,7 +427,7 @@ static void build_list_impl(const sprite_state *st)
             linked_n = flag == 6 ? (int)(VD(h0 + 1) >> 16) + 1 : 0;
             { static int lg = -1; if (lg < 0) lg = getenv("VICS_LOG") != NULL;
               if (lg) { fprintf(stderr, "[VLINK] f%u hdr@%X:", rr_frame, h0 * 4); for (int i = 0; i < 8; i++) fprintf(stderr, " %08X", VD(h0 + i)); fprintf(stderr, " -> n %d\n", linked_n); } } }
-        for (int b = 0; b < 2 && v_on; b++) {
+        for (int b = 0; b < 2; b++) {
             if (off & (2 << b)) continue;
             if (linked_n >= 0 && b == 0) continue;   /* (the header: not drawn) */
             { static int lg = -1; if (lg < 0) lg = getenv("VICS_LOG") != NULL;   /* the set's first entries (source words, attribute words) */
@@ -439,7 +440,14 @@ static void build_list_impl(const sprite_state *st)
                   int live = 0; for (int i = 0; i < 320; i++) if (VD(s0 + i * 4) || VD(s0 + i * 4 + 1)) live = i + 1;
                   uint32_t hsh = 2166136261u; for (int i = 0; i < 320 * 4; i++) hsh = (hsh ^ VD(s0 + i)) * 16777619u;
                   fprintf(stderr, " | last non-empty %d hash %08X\n", live, hsh); } }
+            int on = v_on;
             int n2 = (int)((st->vicsc[nregs[b]/4] >> 4) & 0x1FF);   /* no +1 */
+            if (g_sprite_vics_aircombat && b == 1) {                 /* MAME: set 2's enable (bit 16, clear = on) and count - 1 (high half */
+                const int h = (int)(st->vicsc[cregs[0]/4] & 0xFFFF) / 4;   /* of the next word) sit at the first set's list base */
+                on = !((VD(h) >> 16) & 1);
+                n2 = (int)(VD(h + 1) >> 16) + 1;
+            }
+            if (!on) continue;
             /* MAME: "where do the games store the number of sprites to be processed by vics???" -- Dirt Dash's list starts at xxx4 and its
              * count minus one is the byte at xxx0 (the 0x4000 bit of the list base names the bank); set #2 is unused there. */
             { static int lg = -1; if (lg < 0) lg = getenv("VICS_LOG") != NULL;   /* VICS_LOG=1: the sprite set's registers and the list's count word, per frame */

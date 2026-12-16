@@ -640,7 +640,6 @@ static void draw_text(void)
             if (!masked && !(masked = malloc((size_t)SPR_W * SPR_H * 4))) masked = NULL;
             if (masked) {
                 memcpy(masked, src, (size_t)SPR_W * SPR_H * 4);
-                for (int y = 0; y < SPR_H; y++)                  /* (our fork: a see-through sprite hides the text only in part) */
                     for (int x = 0; x < SPR_W; x++) {
                         /* widescreen: a text pixel is hidden where the sprite covers the place it is DRAWN (a moved HUD piece, the radar
                          * box, must not carry a hole of a sprite that stayed) */
@@ -650,17 +649,6 @@ static void draw_text(void)
                         if (pm) *a = (uint8_t)(*a * (255 - pm) / 255);
                     }
                 src = masked;
-            }
-            /* the shade gets NO such hole while the HUD moves: it stays put, and the sprite (and the text piece its hole belongs to) has gone out to its side --
-             * a hole left at the old place shows the unshaded picture through it (the tacho's hub, as a bright disc) */
-        }
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SPR_W, SPR_H, GL_RGBA, GL_UNSIGNED_BYTE, src);
-        if (src2) {
-            if (!shd_tex) tex_alloc(&shd_tex);
-            glBindTexture(GL_TEXTURE_2D, shd_tex);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SPR_W, SPR_H, GL_RGBA, GL_UNSIGNED_BYTE, src2);
-            glBindTexture(GL_TEXTURE_2D, txt_tex);
-        }
         if (prio_any) memcpy(last_mask, prio_mask, sizeof last_mask);
         last_e = g_eng_hud_e;
         tex_masked = prio_any; tex_split = split; txt_dirty = false;

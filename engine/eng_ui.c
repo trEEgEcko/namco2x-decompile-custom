@@ -82,6 +82,7 @@ static bool disp_enabled(int r)
     if (r == D_HUD) return g_eng_disp.wide;
     if (r == D_XIMG) return g_eng_disp.crosshair;
     if (r == D_ANISO) return g_eng_disp.tex_filter >= 3;     /* anisotropy rides on the trilinear modes' mips */
+    if (r == D_BRIGHT || r == D_CONTRAST) return g_eng_disp_adjust;
     return true;
 }
 static void disp_text(int r, char *l, size_t ln, char *v, size_t vn)

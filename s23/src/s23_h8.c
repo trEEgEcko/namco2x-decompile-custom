@@ -208,6 +208,12 @@ static void amc_tx(uint8_t byte, int64_t at)                       /* the AMC on
     h8p_sci_receive(&iop, 0, byte, at);
     if (DBG("S23_JVSLOG")) fprintf(stderr, "[JVS] amc->sub %02X frame %u line %llu\n", byte, rr_frame, (unsigned long long)line_k);
 }
+static void amc_tx(uint8_t byte, int64_t at)                       /* the AMC on the bus: heard by the sub-CPU and the ASCA-3 */
+{
+    h8p_sci_receive(&subp, 0, byte, sub_from_io(at));
+    h8p_sci_receive(&iop, 0, byte, at);
+    if (DBG("TC2_JVSLOG")) fprintf(stderr, "[JVS] amc->sub %02X frame %u line %llu\n", byte, rr_frame, (unsigned long long)line_k);
+}
 
 static uint8_t sub_rd8(void *u, uint32_t a)
 {

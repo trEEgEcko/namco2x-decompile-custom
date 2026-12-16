@@ -1,9 +1,4 @@
-# Cyber Sled (Namco System 21) -- the top build (cybsled/DESIGN.md: module A owns it).  cmake -S cybsled -B cybsled/build_a
-#
-# THE TWO 68000s: each lifted program becomes ONE relocatable unit -- gen/c{m,s}_lifted.c + its own copy of the shared runtime
-# (engine/lift_cpu.c, engine/lift_env.c) + src/cpu68/s21_cpu_glue.c -- partially linked (ld -r) with every symbol but the
-# s21_cpuN_* API made local (objcopy --keep-global-symbols), so the two register files and shadow stacks stay apart with the
-# shared runtime used unchanged. Variants: plain (the game) and RR_TRACE (the trace oracle of tools/t3_run.sh).
+# Cyber Sled (Namco System 21).  The build itself is s21.cmake, shared with every System 21 game.  cmake -S cybsled -B cybsled/build_a
 cmake_minimum_required(VERSION 3.16)
 project(cybsled C)
 if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/src/snd/s21_ym.cpp AND NOT WIN32)   # DEV only: the ymfm oracle (src/snd, opm_gate / S21_OPM_ORACLE); the game is all C

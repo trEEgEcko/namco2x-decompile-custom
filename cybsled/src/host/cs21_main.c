@@ -8,6 +8,7 @@
  *        [--glgate EVERY [DIR]]                          the GL picture at 496x480 against the software one, same frame: per
  *                                                        frame mean error and % identical pixels (DIR: both pictures + a diff)
  *   dev: [--only master|slave] [--env-m FILE] [--env-s FILE] (cs21_trace: replay MAME's environment, tools/t3_run.sh)
+ *        [--script play|test]                           the game's own scripted session (s21_game.script)
  *        [--ipf N] [--slices N] [--stats EVERY] [--coin F] [--start F] [--play F] (headless scripted cabinet)
  * Settings: cs21_controls.cfg; the NVRAM (settings, calibration, high scores) in cs21.nv beside it, interactive runs only.
  */
@@ -18,6 +19,7 @@
 #include "eng_args.h"
 #include "s21_board.h"
 #include "s21_cpu.h"
+#include "s21_game.h"                  /* the game this binary is: Cyber Sled, Starblade (../starblade), ... */
 #ifdef S21_WITH_HOST
 #include "ss22_host.h"
 #include "audio_out.h"
@@ -90,11 +92,9 @@ static void glgate_summary(void)
 }
 static int snd_live;
 static void snd_set_output(bool live) { snd_live = live; }
-static const ss22_host_game game = {
-    .title = "Cyber Sled", .cfg_file = "cs21_controls.cfg", .tag = "CS", .shot_prefix = "cs",
+static ss22_host_game game = {             /* title, files, tag: from the game table, in main() */
     .input_init = s21_input_init, .input_page = s21_input_page, .input_event = s21_input_event,
-    .input_update = s21_input_update, .input_neutral = s21_input_neutral, .snd_set_output = snd_set_output,
-    .extra_page = s21_debug_page,
+    .input_update = s21_input_update, .input_neutral = s21_input_neutral, .snd_set_output = snd_set_output, .hide_pointer = s21_input_hide_pointer,
     .paused_tick = s21_net_paused,                  /* online keepalive while the menu is open (src/link/s21_net.c) */
 };
 /* the sound board makes 48 kHz stereo (src/snd); engine/audio_out.c takes the C352's 85,333 Hz four-channel stream, so it is
@@ -117,6 +117,14 @@ static void audio_frame(void)
     }
     last[0] = in[2 * (n - 1)]; last[1] = in[2 * (n - 1) + 1];
     if (snd_live) eng_audio_push(out, m);
+}
+/* the NVRAM (settings, records) to its file every 10 s when it changed, so a crash or a kill loses little; the rest at exit */
+static void nvram_autosave(void)
+{
+    static uint8_t last[sizeof g_s21.nvram]; static int have, said;
+    if (s21_net_settings_borrowed() || (have && !memcmp(last, g_s21.nvram, sizeof last))) return;
+    if (s21_nvram_save(g_s21_game.nv_file, false)) { memcpy(last, g_s21.nvram, sizeof last); have = 1; }
+    else if (!said) { said = 1; fprintf(stderr, "[cs21] cannot write %s: settings and records will not be saved\n", g_s21_game.nv_file); }
 }
 #endif
 
@@ -170,7 +178,7 @@ int main(int argc, char **argv)
     }
     const char *romdir = argv[1], *env_m = NULL, *env_s = NULL, *shots = NULL, *glshots = NULL, *glgate_dir = NULL;
     int glshot_every = 0, glshot_w = 496, glshot_h = 480, glgate = 0, gldraw = 0;
-    int coin_f = -1, start_f = -1, play_f = -1;
+    int coin_f = -1, start_f = -1, play_f = -1, script = 0;
     int frames = -1, stats = 0, onlyc = -1, window = 0, scale = 0, fs = 0, every = 60;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
@@ -267,7 +275,11 @@ int main(int argc, char **argv)
             s21_debug_frame(&in);
             s21_io_set_inputs(&in);
         }
-        if (!window && getenv("CS_FUZZ")) {      /* tests (coverage of the translated 6809 / C68): a seeded random walk over every cabinet
+        if (!window && script && g_s21_game.script) {   /* the game's scripted session, the twin of its MAME script */
+            s21_inputs in; s21_io_default_inputs(&in);
+            g_s21_game.script(f, frames, script == 2, &in);
+            s21_io_set_inputs(&in);
+        } else if (!window && getenv("CS_FUZZ")) {      /* tests (coverage of the translated 6809 / C68): a seeded random walk over every cabinet
                                                     input -- buttons held for random spans, coin / service pulses, levers anywhere, the Test
                                                     switch ON over CS_FUZZ_TEST=from:to (the operator test mode); CS_FUZZ=<seed> */
             static uint32_t rng; static int init, tf = -1, tt = -1, hold_left; static s21_inputs held;
@@ -330,6 +342,7 @@ int main(int argc, char **argv)
             char p[1024]; snprintf(p, sizeof p, "%s/f%05d.ppm", shots, f + 1);
             s21_video_write_ppm(p);
         }
+        if (window && (f + 1) % 600 == 0) nvram_autosave();
         if (window && !ss22_host_frame()) break;
 #endif
         if (stats && (f + 1) % stats == 0)
